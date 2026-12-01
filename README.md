@@ -66,6 +66,13 @@ cargo clippy --all-targets --release
   三項遞迴才是演算法。
 * **T38 / D12**：羅傑斯–拉馬努金乘積形式有兩種讀法，差 `(1−q)^{∓2}`。
 
+## CI
+
+`.github/workflows/ci.yml` 每次 push 執行：`rustfmt --check` → `clippy --workspace
+--all-targets --release`（`RUSTFLAGS=-D warnings`）→ 60 個測試 → `lab` 產生 `out/` 並
+**以 `theorems 44/44 passed` 為門檻** → 檢查 `demos/` 的三個反例仍然編不過 → 上傳 artifact。
+若任何一條定理退步，CI 直接紅。
+
 ## 授權
 
 MIT（見 `LICENSE`）。

@@ -555,3 +555,32 @@ cargo test --release      # 60 passed
 cargo run --release --bin lab   # 44/44 theorems, 16 discoveries → out/
 cd demos && cargo run --release --bin xcheck2   # 與 mpmath 對照的值
 ```
+
+---
+
+<a name="12"></a>
+## 12　減債成果與 CI
+
+| 指標 | 第二階段開始 | 現在 |
+|---|---:|---:|
+| 測試 | 47（2 紅） | **60（全綠）** |
+| 認證定理 | 31 | **44** |
+| 發現實驗 | 10 | **16** |
+| `cargo clippy --workspace --all-targets --release` | 32 警告 | **0** |
+| `cargo fmt --check` | 2 900 行差異 | **乾淨** |
+| 死碼 / 重複項 | 12 | **0** |
+| 倉庫 | 無 | **github.com/vv0101v01/hg7（公開，MIT）** |
+
+CI（`.github/workflows/ci.yml`）每個 push 跑六件事，全部已在 GitHub Actions 上驗證通過：
+
+1. `cargo fmt --all --check`（含 `demos/`）
+2. `cargo clippy --workspace --all-targets --release`，並以 `RUSTFLAGS=-D warnings` 把警告升級為錯誤
+3. `cargo test --workspace --release`（60 個）
+4. `cargo run --release --bin lab` → `out/`，並以 `grep -q 'theorems 44/44 passed'` 設下**門檻**
+5. `demos/`：三個「應該編不過」的反例（Fuchs 關係違反、p > q+1 發散、分母極點）必須**仍然**編不過
+6. 上傳 `out/` 與報告為 artifact
+
+另有一條 `report` 工作流程在每次 push 時重建報告 artifact。
+
+> 註：真正推送時 token 只透過 `git credential.helper` 注入，寫進的是 `~/.gitconfig`
+> （不在倉庫內），推送完成後已刪除；倉庫樹狀目錄經檢查不含任何憑證。
