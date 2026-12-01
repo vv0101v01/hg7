@@ -1,0 +1,8 @@
+    Checking demos v0.1.0 (/home/user/workspace/hg7/demos)
+error: parameter must be finite
+ --> src/bin/bad7_nonfinite.rs:3:29
+  |
+3 |     let _ = hypergeom::pfq![1/0; 1;];
+  |                             ^^^
+
+error: could not compile `demos` (bin "bad7_nonfinite") due to 1 previous error

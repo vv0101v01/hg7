@@ -150,9 +150,6 @@ impl Pfq {
         let mut term = cr(1.0);
         let mut abs_sum = 1.0;
         let mut prev: Vec<(usize, C)> = Vec::new();
-        // Rust 1.100: `bool::toggle` flips a flag in place; used here to name the two
-        // Richardson levels instead of carrying a magic `round` counter name clash.
-        let mut even_level = false;
         let checkpoints = [64usize, 128, 256, 512, 1024, 2048, 4096, 8192, 16384];
         let mut k = 0usize;
         let mut ci = 0usize;
@@ -188,8 +185,6 @@ impl Pfq {
             table = next;
             ns = nn;
             round += 1.0;
-            even_level.toggle(); // 1.100
-            debug_assert!(even_level || !even_level);
         }
         Eval {
             value: table[0],
@@ -210,4 +205,22 @@ macro_rules! hg_series {
         );
         s.eval($crate::cx::IntoC::into_c($z))
     }};
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dynamic_macro_parameters_recompute_termination_and_radius() {
+        let a = -2i32;
+        let dynamic = crate::pfq![a, 0.5; 1;];
+        let constant = crate::pfq![-2, 0.5; 1;];
+        assert_eq!(dynamic.degree_hint, Some(2));
+        assert_eq!(dynamic.degree_hint, constant.degree_hint);
+        assert!(dynamic.radius_hint.is_infinite());
+        assert_eq!(dynamic.radius_hint, constant.radius_hint);
+        assert_eq!(
+            dynamic.eval(crate::cx::cr(0.3)).value,
+            constant.eval(crate::cx::cr(0.3)).value
+        );
+    }
 }

@@ -43,18 +43,11 @@ fn main() {
         g.im,
         ((g.re - 0.32884626192352873295) / 0.32884626192352873295).abs()
     );
-    let k = hypergeom::gauss::series(cr(0.5), cr(0.5), cr(1.0), cr(0.9));
-    let _ = k;
-    println!(
-        "K(m=0.9) via AGM = {:.17}",
-        std::f64::consts::FRAC_PI_2 * {
-            let (mut a, mut b) = (1.0f64, (1.0f64 - 0.9f64).sqrt());
-            while (a - b).abs() > 2.0 * f64::EPSILON * a {
-                let t = 0.5 * (a + b);
-                b = (a * b).sqrt();
-                a = t;
-            }
-            1.0 / a
-        }
-    );
+    let series = hypergeom::gauss::series(cr(0.5), cr(0.5), cr(1.0), cr(0.9))
+        .value
+        .re
+        * std::f64::consts::FRAC_PI_2;
+    let agm = hypergeom::elliptic::agm_k(0.9).0;
+    println!("K(m=0.9): AGM={agm:.17}, defining series={series:.17}");
+    assert!((series - agm).abs() < 1e-12);
 }

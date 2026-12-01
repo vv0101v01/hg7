@@ -1,0 +1,8 @@
+    Checking demos v0.1.0 (/home/user/workspace/hg7/demos)
+error: denominator parameter is a non-positive integer: pole before termination
+ --> src/bin/bad6_pole_before_termination.rs:3:38
+  |
+3 |     let _ = hypergeom::pfq![-3, 1/3; -1;];
+  |                                      ^^
+
+error: could not compile `demos` (bin "bad6_pole_before_termination") due to 1 previous error

@@ -1,0 +1,13 @@
+    Checking demos v0.1.0 (/home/user/workspace/hg7/demos)
+error: Jacobi identity violated: [x,[y,z]] + [y,[z,x]] + [z,[x,y]] = [1, 0, 0]
+ --> src/bin/bad4_jacobi.rs:3:13
+  |
+3 |       let _ = hypergeom::lie3! {
+  |  _____________^
+4 | |         xy = [1, 0, 0], yz = [0, 1, 0], zx = [0, 0, 0]
+5 | |     };
+  | |_____^
+  |
+  = note: this error originates in the macro `hypergeom::lie3` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: could not compile `demos` (bin "bad4_jacobi") due to 1 previous error

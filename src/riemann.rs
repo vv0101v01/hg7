@@ -39,12 +39,23 @@ impl RiemannScheme {
             fuchs_sum: 1.0,
         }
     }
-    /// The `riemann_p!` macro has already enforced the Fuchs relation and the normal form
-    /// **at compile time**, so extracting the Gauss parameters cannot fail at runtime.
-    /// Rust 1.100 stabilised the never type `!`, which lets us say so in the signature —
-    /// and lets callers write an irrefutable `let Ok(..) = ..` with no `match`.
-    pub fn checked_params(&self) -> Result<(C, C, C), !> {
-        Ok((cr(self.a), cr(self.b), cr(self.c)))
+    /// Derive Gauss parameters only if the *current* scheme is in normal form.
+    /// A permutation or exponent shift need not preserve this form, and public fields
+    /// can be edited at runtime; neither is protected by the compile-time macro.
+    pub fn gauss_parameters(&self) -> Option<(C, C, C)> {
+        if self.points != [0.0, 1.0, f64::INFINITY]
+            || self.upper.iter().chain(&self.lower).any(|x| !x.is_finite())
+            || self.upper[0].abs() > 1e-14
+            || self.upper[1].abs() > 1e-14
+        {
+            return None;
+        }
+        let (a, b, c) = (self.upper[2], self.lower[2], 1.0 - self.lower[0]);
+        let sum: f64 = self.upper.iter().chain(&self.lower).sum();
+        if (sum - 1.0).abs() > 1e-12 || (self.lower[1] - (c - a - b)).abs() > 1e-12 {
+            return None;
+        }
+        Some((cr(a), cr(b), cr(c)))
     }
 
     pub fn differences(&self) -> [f64; 3] {
@@ -199,4 +210,23 @@ pub fn kummer24(a: C, b: C, c: C) -> Vec<KummerSolution> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gauss_parameters_reject_shifted_or_inconsistent_schemes() {
+        let scheme = RiemannScheme::from_params(0.25, 0.5, 1.3);
+        assert_eq!(
+            scheme.gauss_parameters(),
+            Some((cr(0.25), cr(0.5), cr(1.3)))
+        );
+        assert!(scheme.permute([1, 0, 2]).gauss_parameters().is_none());
+        assert!(scheme.shift(0.2, 0.0).gauss_parameters().is_none());
+        let mut invalid = scheme;
+        invalid.lower[1] += 0.1;
+        assert!(invalid.gauss_parameters().is_none());
+    }
 }

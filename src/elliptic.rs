@@ -8,7 +8,6 @@ use crate::cx::{C, cr};
 
 /// Complete elliptic integral of the first kind, hypergeometric route.
 pub fn ellip_k(m: f64) -> C {
-    let _ = &m;
     crate::gauss::f2f1(cr(0.5), cr(0.5), cr(1.0), cr(m)) * cr(std::f64::consts::FRAC_PI_2)
 }
 
@@ -31,7 +30,7 @@ pub fn agm_k(m: f64) -> (f64, usize) {
     (std::f64::consts::FRAC_PI_2 / a, iters)
 }
 
-/// `agm(1, √2)` converges to `Γ(1/4)²/(4π^{3/2})` — the quartic Γ value behind `K(1/2)`.
+/// `agm(1, √2) = π/(2K(−1))` (not `K(1/2)/π`, a different quartic constant).
 pub fn agm_one_sqrt2() -> f64 {
     let (mut a, mut b) = (1.0f64, 2.0f64.sqrt());
     for _ in 0..40 {
