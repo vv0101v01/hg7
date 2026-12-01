@@ -1,0 +1,15 @@
+    Checking demos v0.1.0 (/home/user/workspace/hg7/demos)
+error: normal form needs points = [0, 1, inf] (in that order)
+ --> src/bin/bad5_points.rs:3:13
+  |
+3 |       let _ = hypergeom::riemann_p! {
+  |  _____________^
+4 | |         points = [0, 2, inf],
+5 | |         upper = [0, 0, 7/24],
+6 | |         lower = [1/2, 1/4, -1/24],
+7 | |     };
+  | |_____^
+  |
+  = note: this error originates in the macro `hypergeom::riemann_p` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: could not compile `demos` (bin "bad5_points") due to 1 previous error

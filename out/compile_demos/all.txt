@@ -1,9 +1,8 @@
-### bad1_fuchs
-error: Fuchs relation violated: exponents sum to 0.88333333333333330, must be 1 (second order, three regular singular points). This P-symbol is not realisable.
-error: could not compile `demos` (bin "bad1_fuchs") due to 1 previous error
-### bad2_divergent
-error: p=3 > q+1=2: the series diverges for every z != 0 unless it terminates
-error: could not compile `demos` (bin "bad2_divergent") due to 1 previous error
-### bad3_pole
-error: denominator parameter is a non-positive integer: pole
-error: could not compile `demos` (bin "bad3_pole") due to 1 previous error
+bad1_fuchs: Fuchs relation violated
+bad2_divergent: series diverges
+bad3_pole: denominator parameter is a non-positive integer
+bad4_jacobi: Jacobi identity violated
+bad5_points: normal form needs points
+bad6_pole_before_termination: pole before termination
+bad7_nonfinite: parameter must be finite
+bad8_redundant_ideal: redundant generators or more than 12 generators

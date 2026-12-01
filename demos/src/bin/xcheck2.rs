@@ -28,14 +28,11 @@ fn main() {
         "rogers_szego(5,0.3,0.7)     = {:.17}",
         hypergeom::q::rogers_szego(5, cr(0.3), cr(0.7)).re
     );
-    println!(
-        "q_gauss_series(.1,.2;.3;.5) = {:.17}",
-        hypergeom::q::q_gauss_series(cr(0.1), cr(0.2), cr(0.3), cr(0.5)).re
-    );
-    println!(
-        "q_gauss_product(.1,.2;.3;.5)= {:.17}",
-        hypergeom::q::q_gauss_product(cr(0.1), cr(0.2), cr(0.3), cr(0.5)).re
-    );
+    // c/(ab) = 1/6 lies inside the q-Gauss convergence disk.
+    let q_sum = hypergeom::q::q_gauss_series(cr(0.2), cr(0.3), cr(0.01), cr(0.5)).re;
+    let q_product = hypergeom::q::q_gauss_product(cr(0.2), cr(0.3), cr(0.01), cr(0.5)).re;
+    println!("q-Gauss sum/product (.2,.3;.01;.5) = {q_sum:.17} / {q_product:.17}");
+    assert!((q_sum - q_product).abs() < 1e-11);
     println!(
         "rr_sum(0.37)                = {:.17}",
         hypergeom::q::rogers_ramanujan_sum(cr(0.37)).re
@@ -66,8 +63,8 @@ fn main() {
         "zeta(2,0.3)                 = {:.17}",
         hypergeom::lseries::hurwitz_zeta(cr(2.0), cr(0.3)).re
     );
-    println!(
-        "mellin_2f1(.2,.4;1.3;s=.5)  = {:.17}",
-        hypergeom::lseries::mellin_2f1(cr(0.2), cr(0.4), cr(1.3), cr(0.5)).re
-    );
+    // s=1/2 < min(a,b)=1: the Mellin integral actually converges here.
+    let mellin = hypergeom::lseries::mellin_2f1(cr(1.0), cr(1.0), cr(2.0), cr(0.5)).re;
+    println!("mellin_2f1(1,1;2;s=.5)      = {mellin:.17} (want 2π)");
+    assert!((mellin - std::f64::consts::TAU).abs() < 1e-10);
 }

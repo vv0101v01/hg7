@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -13,10 +12,10 @@ env:
 
 jobs:
   test:
-    name: fmt · clippy · test · certify
+    name: fmt · clippy · test · check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -30,33 +29,50 @@ jobs:
       - name: clippy (workspace, all targets)
         run: cargo clippy --workspace --all-targets --release
 
-      - name: unit tests (60)
+      - name: unit tests and numerical checks
         run: cargo test --workspace --release
 
-      - name: certified theorems + discoveries (writes out/)
+      - name: computational checks + discoveries (writes out/)
         run: cargo run --release --bin lab
 
-      - name: theorem gate (44/44 must pass)
+      - name: numerical-check gate (at least 51 nonempty checks)
         run: |
-          cat out/summary.txt
-          grep -q 'theorems 44/44 passed' out/summary.txt
+          grep -E '^theorems [0-9]+/[0-9]+ passed' out/summary.txt
+          jq -e 'length >= 51 and (map(.id) | unique | length) == length and all(.[]; .pass and .samples > 0 and (.max_err | isfinite))' out/theorems.json
 
-      - name: demos package (the three refusals must still be refusals)
+      - name: macro compile-fail diagnostics and good demos
         run: |
-          # bad1/bad2/bad3 are *supposed* to fail to compile; a successful build is a regression
-          for b in bad1_fuchs bad2_divergent bad3_pole; do
-            if cargo build --release --manifest-path demos/Cargo.toml --bin "$b" 2>/dev/null; then
-              echo "::error::$b compiled, but the macro should have refused it"
+          mkdir -p out/compile_demos
+          : > out/compile_demos/all.txt
+          for b in bad1_fuchs bad2_divergent bad3_pole bad4_jacobi bad5_points bad6_pole_before_termination bad7_nonfinite bad8_redundant_ideal; do
+            case "$b" in
+              bad1_fuchs) expected='Fuchs relation violated' ;;
+              bad2_divergent) expected='series diverges' ;;
+              bad3_pole) expected='denominator parameter is a non-positive integer' ;;
+              bad4_jacobi) expected='Jacobi identity violated' ;;
+              bad5_points) expected='normal form needs points' ;;
+              bad6_pole_before_termination) expected='pole before termination' ;;
+              bad7_nonfinite) expected='parameter must be finite' ;;
+              bad8_redundant_ideal) expected='redundant generators or more than 12 generators' ;;
+            esac
+            diagnostic="out/compile_demos/${b}.txt"
+            if cargo check --release --manifest-path demos/Cargo.toml --bin "$b" 2>"$diagnostic"; then
+              printf '::error::%s compiled, but the macro should reject it\n' "$b"
               exit 1
             fi
-            echo "$b refused as expected"
+            if ! grep -Fq "$expected" "$diagnostic"; then
+              printf '::error::%s failed for the wrong reason (expected %s)\n' "$b" "$expected"
+              exit 1
+            fi
+            printf '%s refused with the expected diagnostic\n' "$b"
+            printf '%s: %s\n' "$b" "$expected" >> out/compile_demos/all.txt
           done
           for b in good chuv xcheck xcheck2 mir3; do
             cargo run --release --manifest-path demos/Cargo.toml --bin "$b"
           done
 
       - name: upload the laboratory output
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: out
           path: out/

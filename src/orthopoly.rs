@@ -21,6 +21,20 @@ pub fn laguerre(n: usize, alpha: f64, x: f64) -> C {
     binom * crate::confluent::m1f1(cr(-(n as f64)), cr(alpha + 1.0), cr(x))
 }
 
+/// Stable real-argument route at high degree: the three-term recurrence in n.
+pub fn laguerre_recurrence(n: usize, alpha: f64, x: f64) -> f64 {
+    if n == 0 {
+        return 1.0;
+    }
+    let (mut previous, mut current) = (1.0, 1.0 + alpha - x);
+    for j in 1..n {
+        let next = ((2 * j + 1) as f64 + alpha - x) * current - (j as f64 + alpha) * previous;
+        previous = current;
+        current = next / (j + 1) as f64;
+    }
+    current
+}
+
 /// Hermite `H_n(x) = n! Σ_k (−1)^k x^{n−2k}/(k! (n−2k)!)`, i.e. a terminating ₂F₀.
 pub fn hermite(n: usize, x: C) -> C {
     let mut terms = Vec::with_capacity(n / 2 + 1);

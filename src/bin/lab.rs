@@ -1,5 +1,5 @@
-//! The laboratory: run every certified theorem and every discovery experiment,
-//! then write machine-readable and human-readable reports into out/.
+//! Run finite/numerical regression checks and discovery experiments, then report
+//! their evidence in out/. A passing sample set is not a formal proof.
 
 use hypergeom::cx::{c, cr};
 use hypergeom::{discover, gauss, riemann, theorems};
@@ -9,16 +9,17 @@ use std::mem::DropGuard;
 use std::time::Instant;
 
 fn main() {
-    fs::create_dir_all("out").ok();
+    fs::create_dir_all("out").expect("create out/");
     let t0 = Instant::now();
     println!("=== hypergeom laboratory ===");
     println!("rustc: {}", rustc_version());
 
-    // ---------------- certified theorems ----------------
+    // ---------------- computational checks ----------------
     let reg = theorems::registry();
-    let mut md = String::from("# 已認證定理（每條皆為可執行的數值實驗）\n\n");
+    assert!(!reg.is_empty(), "theorem registry is empty");
+    let mut md = String::from("# 數值／有限精確檢查（通過不等於通式的形式證明）\n\n");
     md.push_str(
-        "| id | 定理 | 樣本數 | 最大相對誤差 | 允收上限 | 判定 |\n|---|---|---:|---:|---:|:--:|\n",
+        "| id | 命題／檢查 | 樣本數 | 最大誤差指標 | 允收上限 | 判定 |\n|---|---|---:|---:|---:|:--:|\n",
     );
     let mut json = String::from("[\n");
     let mut pass = 0usize;
@@ -56,7 +57,7 @@ fn main() {
         );
         let _ = writeln!(
             details,
-            "\n### {} {}\n\n**敘述**：{}\n\n**最大相對誤差**：{:.3e}（上限 {:.1e}，{} 個樣本）\n",
+            "\n### {} {}\n\n**敘述**：{}\n\n**最大誤差指標**：{:.3e}（上限 {:.1e}，{} 個樣本；依各檢查使用相對、絕對或布林指標）\n",
             meta.id, meta.title, meta.statement, r.max_err, meta.tol, r.samples
         );
         if !r.detail.is_empty() {
@@ -67,13 +68,18 @@ fn main() {
         if !r.worst.is_empty() && !ok {
             let _ = writeln!(details, "最差樣本：`{}`\n", r.worst);
         }
+        let error = if r.max_err.is_finite() {
+            format!("{:e}", r.max_err)
+        } else {
+            "null".to_string()
+        };
         let _ = writeln!(
             json,
-            "  {{\"id\":\"{}\",\"title\":\"{}\",\"samples\":{},\"max_err\":{:e},\"tol\":{:e},\"pass\":{}}}{}",
-            meta.id,
-            meta.title,
+            "  {{\"id\":{},\"title\":{},\"samples\":{},\"max_err\":{},\"tol\":{:e},\"pass\":{}}}{}",
+            json_string(meta.id),
+            json_string(meta.title),
             r.samples,
-            r.max_err,
+            error,
             meta.tol,
             ok,
             if i + 1 < reg.len() { "," } else { "" }
@@ -86,7 +92,7 @@ fn main() {
     fs::write("out/theorems.json", &json).unwrap();
 
     // ---------------- discovery experiments ----------------
-    let mut dmd = String::from("# 由計算悟出的定理與演算法（發現日誌）\n\n");
+    let mut dmd = String::from("# 計算發現日誌（候選關係需獨立推導或證明）\n\n");
     println!("\n=== discovery ===");
     for d in discover::run_all() {
         println!("\n--- {} {} ---", d.id, d.title);
@@ -167,17 +173,17 @@ fn main() {
     );
     println!("total {:.1} s", t0.elapsed().as_secs_f64());
 
-    // Rust 1.100 stabilised core::mem::DropGuard: the summary is written on *every*
-    // exit path of this block, including an early `?`-style return or a panic.
+    // Stable DropGuard writes the summary as the scope closes, before process::exit.
     let code = {
         let _guard = DropGuard::new((pass, reg.len(), t0), |(p, n, t)| {
-            let _ = fs::write(
+            fs::write(
                 "out/summary.txt",
                 format!(
                     "theorems {p}/{n} passed\nelapsed {:.2} s\n",
                     t.elapsed().as_secs_f64()
                 ),
-            );
+            )
+            .expect("write summary");
         });
         if pass == reg.len() { 0 } else { 1 }
     };
@@ -185,9 +191,46 @@ fn main() {
 }
 
 fn rustc_version() -> String {
-    std::process::Command::new(env!("CARGO"))
+    let rustc = std::path::Path::new(env!("CARGO")).with_file_name("rustc");
+    std::process::Command::new(rustc)
         .arg("--version")
         .output()
+        .or_else(|_| {
+            std::process::Command::new("rustc")
+                .arg("--version")
+                .output()
+        })
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_else(|_| "unknown".into())
+}
+
+fn json_string(value: &str) -> String {
+    let mut result = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '"' => result.push_str("\\\""),
+            '\\' => result.push_str("\\\\"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            c if c <= '\u{001f}' => {
+                let _ = write!(result, "\\u{:04x}", c as u32);
+            }
+            c => result.push(c),
+        }
+    }
+    result.push('"');
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_string;
+
+    #[test]
+    fn json_metadata_escapes_special_characters() {
+        assert_eq!(json_string("a\"b"), "\"a\\\"b\"");
+        assert_eq!(json_string("\\\n"), "\"\\\\\\n\"");
+        assert_eq!(json_string("\u{0001}"), "\"\\u0001\"");
+    }
 }

@@ -101,7 +101,6 @@ pub fn contiguity() -> Discovery {
     );
     let mut rng = Rng::new(20261201);
     let mut rows: Vec<Vec<C>> = Vec::new();
-    let mut params = Vec::new();
     for _ in 0..80 {
         let a = rng.range(0.21, 0.89);
         let b = rng.range(0.21, 0.89);
@@ -123,7 +122,6 @@ pub fn contiguity() -> Discovery {
             .fold(0.0f64, f64::max)
             .max(1e-300);
         rows.push(row.into_iter().map(|x| x / cr(scale)).collect());
-        params.push((a, b, cc, z));
     }
     let (nulls, eigs) = null_space(&rows, 1e-7);
     d.say(format!(
@@ -156,9 +154,7 @@ pub fn contiguity() -> Discovery {
                     let b = c(rng.range(0.15, 1.4), rng.range(-0.3, 0.3));
                     let cc = c(rng.range(1.05, 2.6), rng.range(-0.2, 0.2));
                     let z = rng.disk(0.6);
-                    let mono = monomial_values(a.re, b.re, cc.re, z);
                     let mono_c: Vec<C> = vec![cr(1.0), a, b, cc, z, a * z, b * z, cc * z];
-                    let _ = mono;
                     let fs = [
                         gauss::f2f1(a - cr(1.0), b, cc, z),
                         gauss::f2f1(a, b, cc, z),
@@ -183,7 +179,6 @@ pub fn contiguity() -> Discovery {
             None => d.say("零向量無法有理化成小整數（放棄）".to_string()),
         }
     }
-    let _ = params;
     d
 }
 
@@ -520,7 +515,7 @@ pub fn mb_sector() -> Discovery {
         "量 |被積函數| 隨 |t| 的衰減斜率，與 -(δπ-|arg z|) 比較；δ = m+n-(p+q)/2",
     );
     let (a, b, cc) = (cr(0.3), cr(0.7), cr(1.3));
-    let (g, pref) = MeijerG::from_2f1(a, b, cc);
+    let (g, _) = MeijerG::from_2f1(a, b, cc);
     d.say(format!(
         "2F1 的 G：m=1,n=2,p=2,q=2 → δ = {}",
         g.sector_delta()
@@ -529,8 +524,7 @@ pub fn mb_sector() -> Discovery {
     d.say(format!(
         "圍道 σ = {sigma:.4}，到最近極點的距離 d = {dist:.4}"
     ));
-    // theoretical algebraic power of the integrand: each Γ(x+it) contributes |t|^{x-1/2}
-    // each Γ(x+it) contributes |t|^{x−1/2}; sum the signed exponents by iterator so the
+    // Each Γ(x+it) contributes |t|^{x−1/2}; sum the signed exponents so the
     // index sets (0..m, 0..n, m..q, n..p) are expressed the way the formula reads
     let mut power: f64 = g.b[..g.m].iter().map(|b| b.re - sigma - 0.5).sum();
     power += g.a[..g.n]
@@ -601,7 +595,6 @@ pub fn mb_sector() -> Discovery {
         rel_err(on_cut, inside)
     ));
     d.say("推論：|arg z| < δπ 是垂直圍道收斂的充要條件；割線上必須先用變換群把參數移進扇形（演算法 A8）".to_string());
-    let _ = pref;
     d
 }
 
@@ -737,22 +730,10 @@ pub fn laguerre_cancellation() -> Discovery {
     );
     let x = 6.554f64;
     let alpha = 0.0;
-    let lag_rec = |n: usize| -> f64 {
-        let (mut lm, mut l) = (1.0f64, 1.0 + alpha - x);
-        if n == 0 {
-            return 1.0;
-        }
-        for j in 1..n {
-            let next = ((2 * j + 1) as f64 + alpha - x) * l - (j as f64 + alpha) * lm;
-            lm = l;
-            l = next / (j + 1) as f64;
-        }
-        l
-    };
     let mut first_bad = None;
     for n in 1..100usize {
         let series = crate::orthopoly::laguerre(n, alpha, x).re;
-        let rec = lag_rec(n);
+        let rec = crate::orthopoly::laguerre_recurrence(n, alpha, x);
         let rel = (series - rec).abs() / rec.abs().max(1e-300);
         if rel > 1e-6 && first_bad.is_none() {
             first_bad = Some(n);
@@ -760,7 +741,9 @@ pub fn laguerre_cancellation() -> Discovery {
                 "n={n}: 級數 {series:.6e} vs 遞迴 {rec:.6e}（相對差 {rel:.2e}）"
             ));
         }
-        d.max_err = d.max_err.max(if rel.is_finite() { 0.0 } else { 1.0 });
+        d.max_err = d
+            .max_err
+            .max(if rel.is_finite() { rel } else { f64::INFINITY });
     }
     d.say(format!(
         "分道揚鑣點 n* = {:?}；此後必須用遞迴（或對數域求和）",
@@ -770,36 +753,36 @@ pub fn laguerre_cancellation() -> Discovery {
     d
 }
 
-/// D12 — the Rogers–Ramanujan product: two published conventions differ by `(1−q)^{∓2}`.
-///
-/// `1/((q;q⁵)_∞(q;q⁴)_∞)` evaluates to 1.2346 (q=0.1) under the arithmetic-progression reading
-/// `∏(1−q^{5j+1})(1−q^{4j+1})`, and to 1.0001 under the geometric reading `∏(1−q·q^{5j})(1−q·q^{4j})`.
-/// The series side is 1.1112 — neither. **The identity as usually printed is for the geometric
-/// reading**; our first "counterexample" was itself a convention error, twice.
+/// D12 — a failed conjecture reveals the correct product's two residue classes.
+/// The first Rogers–Ramanujan product has exponents 1 and 4 modulo 5. The old
+/// `(q;q⁵)_∞(q;q⁴)_∞` instead mixes moduli 5 and 4, and is not an alternate convention.
 pub fn rr_conventions() -> Discovery {
     let mut d = Discovery::new(
         "D12",
-        "羅傑斯—拉馬努金乘積形式的兩種讀法",
-        "同時計算三種乘積（算術級數指數、幾何指數、以及其倒數差）與級數側，找出哪一對相等",
+        "羅傑斯—拉馬努金：從失敗的乘積找出 ±1 (mod 5)",
+        "比較級數與兩個獨立乘積：同基底 q⁵ 的剩餘類 1、4，及舊碼混用 q⁴ 的錯誤版本",
     );
     let q = 0.1f64;
     let series = crate::q::rogers_ramanujan_sum(cr(q)).re;
-    let mut arith = 1.0f64;
-    let mut geom = 1.0f64;
-    for j in 0..300u32 {
-        arith *= (1.0 - q.powi((5 * j + 1) as i32)) * (1.0 - q.powi((4 * j + 1) as i32));
-        geom *= (1.0 - q * q.powi(5 * j as i32)) * (1.0 - q * q.powi(4 * j as i32));
+    let mut correct = 1.0f64;
+    let mut wrong = 1.0f64;
+    for j in 0..300i32 {
+        let first = 1.0 - q.powi(5 * j + 1);
+        correct *= first * (1.0 - q.powi(5 * j + 4));
+        wrong *= first * (1.0 - q.powi(4 * j + 1));
     }
+    let (matching, mismatching) = (1.0 / correct, 1.0 / wrong);
     d.say(format!("級數側 = {series:.12}"));
-    d.say(format!("算術指數乘積倒數 = {:.12}", 1.0 / arith));
-    d.say(format!("幾何指數乘積倒數 = {:.12}", 1.0 / geom));
+    d.say(format!("正確剩餘類乘積 = {matching:.12}"));
+    d.say(format!("舊版錯誤乘積 = {mismatching:.12}"));
+    d.max_err = (series - matching).abs() / series.abs();
     d.say(format!(
-        "兩乘積之比 = (1−q)^{{−2}}？ 實測 {:.9}",
-        arith / geom
+        "正確公式的相對殘差 = {:.3e}；錯誤公式的相對差 = {:.3e}",
+        d.max_err,
+        (series - mismatching).abs() / series.abs()
     ));
-    d.max_err = (arith / geom - (1.0 - q).powi(-2)).abs();
     d.say(
-        "結論：課本恆等式的乘積側是幾何讀法；任何「反例」先檢查自己的 q-Pochhammer 索引。"
+        "結論：兩因子同以 q⁵ 為底，起點分別為 q 與 q⁴；數值相符只是檢查，通式仍需證明。"
             .to_string(),
     );
     d
@@ -825,86 +808,87 @@ pub fn q_ladder_order() -> Discovery {
             && e > 0.0
             && ep > 0.0
         {
-            order = (ep / e).ln() / (h / hp).ln();
+            order = (ep / e).ln() / (hp / h).ln();
             d.say(format!("  局部收斂階 ≈ {order:.3}"));
         }
         prev = Some((h, e));
     }
     d.max_err = (order - 2.0).abs();
-    d.say("推論：q→1 極限是 O(h²) 的，一次 h²-Richardson 外推即可達 1e-9。".to_string());
+    d.say("推論：此樣本的誤差接近 O(h²)；可用 h²-Richardson 加速，精度仍須另行量測。".to_string());
     d
 }
 
-/// D14 — the σ data of a Calabi–Yau family does *not* determine the Gromov–Witten series.
-///
-/// `K(z) = κ(dq/dz)³` holds identically, yet composing with the inverse mirror map gives
-/// `5 + 23100q + …`, not `5 + 2875q + …`. An exhaustive search over products of the natural
-/// series (`ω₀^{±2}`, `ω₀′`, `(z/q)^{±3}`, `(1−z/z_sing)^{±1}`) finds nothing: the missing
-/// factor is a metric normalisation that `(c_n, σ_n)` alone does not see.
+/// D14 — the trial expression κ(dq/dz)³ is not the normalized Yukawa coupling.
+/// The quintic B-model supplies C_zzz=5/(z³(1−3125z)); transforming to t=log q
+/// and dividing by ω₀² repairs the first coefficients, then Lambert inversion
+/// recovers the published instanton numbers. A failed finite search cannot prove
+/// that the period data contain insufficient information.
 pub fn yukawa_normalisation() -> Discovery {
     let mut d = Discovery::new(
         "D14",
-        "鏡像耦合：σ 資料不足以決定 GW 級數（反面發現）",
-        "以 T43 的鏡像映射組合 κ(dq/dz)³，與已知 5 + 2875q + … 比對，再搜索所有自然因子乘積",
+        "五重三維體：找出試探耦合遺漏的週期與判別式因子",
+        "比較 κ(dq/dz)³ 和外部 B-model 耦合 5/[z³(1−3125z)]；轉換 t=log q，再以 ω₀⁻² 正規化",
     );
     let f = crate::mirror::quintic();
     let (q, _) = crate::mirror::mirror(f, 6);
-    let kq = crate::mirror::yukawa_in_q(f, 6).unwrap();
+    let trial = crate::mirror::yukawa_in_q(f, 6).unwrap();
+    let corrected = crate::mirror::quintic_yukawa_in_q(6).unwrap();
+    let numbers = crate::mirror::instanton_from(&corrected, 6);
     d.say(format!("q(z) = z + {:.1}z² + {:.1}z³", q.0[2], q.0[3]));
-    d.say(format!("κ(dq/dz)³ 拉回 q 座標 = {:?}", &kq.0[..4]));
-    d.say("正確的 GW 級數 = [5, 2875, 4876875/8, 8564575000/27]");
-    let gap = (kq.0[1] - 2875.0).abs() / 2875.0;
-    d.max_err = gap;
-    d.say(format!("q¹ 係數差 = {:.3} %", gap * 100.0));
-    d.say("推論：鏡像對稱的「週期資料 → GW 不變量」需要正規化（Kähler 類的度量因子），不是純代數組合。".to_string());
+    d.say(format!("試探 κ(dq/dz)³ 拉回 q = {:?}", &trial.0[..4]));
+    d.say(format!("正規化後的 K_A(q) = {:?}", &corrected.0[..4]));
+    d.say(format!(
+        "由 K_A 的 Lambert 係數反演 n₁..n₄ = {:?}",
+        &numbers[..4]
+    ));
+    let expected = [2875.0, 609250.0, 317206375.0, 242467530000.0];
+    d.max_err = numbers
+        .iter()
+        .zip(expected)
+        .map(|(&got, want)| (got - want).abs() / want)
+        .fold(0.0, f64::max);
+    d.say(format!("前四個文獻值的最大相對殘差 = {:.3e}", d.max_err));
+    d.say("推論：舊搜尋僅否證特定試探式，不能否證可由週期與已知幾何耦合導出 GW 數；本式另須 B-model 耦合輸入。".to_string());
     d
 }
 
-/// D15 — Möbius inversion of `K_A(q)` recovers the GW numbers *exactly*, and off-by-one
-/// indexing is invisible until d = 2.
-///
-/// `K_d = Σ_{k|d} k³ n_{d/k}`. Subtracting `k³ n_k` instead of `k³ n_{d/k}` agrees at d = 1
-/// (where `n_1` is alone) and at d = 4 (where `m = d/m`), so the first *visible* failure is
-/// d = 2 — 76156.25 instead of 609250.
+/// D15 — the *degree* carries d³ in the quintic Lambert series, not the cover index.
+/// Both inversions match at d=1; a d=2 reference catches the swapped divisor.
 pub fn mobius_offbyone() -> Discovery {
     let mut d = Discovery::new(
         "D15",
-        "Möbius 反演的索引陷阱：第一個暴露點是 d=2",
-        "用兩種索引（n_m 與 n_{d/m}）反演同一組 K_A(q) 係數，比對何時分開",
+        "Yukawa Lambert 反演：次數 d³ 不可誤作覆蓋數 m³",
+        "以文獻 n_d 生成 K_A(q)，比較正確 K_m=Σ_{d|m} d³n_d 與舊碼誤用 m³ 的反演",
     );
-    let nd: [f64; 4] = [2875.0, 609250.0, 317206375.0, 242467530000.0];
-    let mut kq = vec![0.0f64; 6];
-    kq[0] = 5.0;
-    for dd in 1..=4usize {
-        let mut m = 1usize;
-        while dd * m < 6 {
-            kq[dd * m] += nd[dd - 1] * (m as f64).powi(3);
-            m += 1;
-        }
-    }
-    let good = crate::mirror::instanton_from(&crate::mirror::Ser::new(kq.clone()), 5);
-    // the buggy variant, reproduced here on purpose
-    let mut nn = [0.0f64; 6];
-    for dd in 1..6 {
-        let mut acc = kq[dd];
-        for m in 1..dd {
-            if dd % m == 0 {
-                acc -= (m as f64).powi(3) * nn[m];
+    let nd: [i128; 4] = [2875, 609250, 317206375, 242467530000];
+    let kq = crate::mirror::lambert_coefficients_exact(5, &nd).unwrap();
+    let good = crate::mirror::instanton_from_exact(&kq).unwrap();
+    let mut old = [0i128; 5];
+    for m in 1..5 {
+        let mut residual = kq[m];
+        for cover in 2..=m {
+            if m.is_multiple_of(cover) {
+                residual -= (cover as i128).pow(3) * old[m / cover];
             }
         }
-        nn[dd] = acc / (dd as f64).powi(3);
+        old[m] = residual;
     }
     for i in 0..4 {
         d.say(format!(
-            "d={}: 正確 {:.3}, 錯誤索引 {:.3}",
+            "d={}: 期望 {}, 舊公式 {}",
             i + 1,
             good[i],
-            nn[i + 1]
+            old[i + 1]
         ));
     }
-    d.say(format!("兩者在 d=1 相符（{:.1}），d=2 起分歧", good[0]));
-    d.max_err = (good[1] - nn[2]).abs() / good[1];
-    d.say("推論：反演的驗證必須至少到 d=2，且要用已知整數（GW 不變量）當裁判。".to_string());
+    d.say(format!(
+        "[q²]K_A = 2875 + 8·609250 = {}；n₂ 必須除以 2³",
+        kq[2]
+    ));
+    d.max_err = (good[1] - old[2]).abs() as f64 / good[1] as f64;
+    d.say(
+        "推論：不能僅以人造 K(q) 的自洽 roundtrip 作 GW 驗證；需獨立數值或外部參考值。".to_string(),
+    );
     d
 }
 
@@ -925,9 +909,106 @@ pub fn legendre_relation_precision() -> Discovery {
     }
     d.max_err = worst;
     d.say(
-        "推論：恆等式的裁判必須用絕對誤差；用相對誤差會把 1e-15 的捨入誤差放大成 1e-1。"
+        "推論：殘差 (L−π/2) 應以絕對誤差與零比較；若比較 L 與 π/2，亦可用以 π/2 為尺度的相對誤差。"
             .to_string(),
     );
+    d
+}
+
+/// D17 — infer a rational generating function from Hankel data, then prove the guess.
+pub fn hankel_rational() -> Discovery {
+    let mut d = Discovery::new(
+        "D17",
+        "Hankel 秩 → 最短遞迴 → 有理生成函數",
+        "從 s_n = 2ⁿ+3ⁿ mod 101 的前八項以 Berlekamp–Massey 猜遞迴；Hankel 行列式、22 項留出資料與代數分解核查",
+    );
+    let field = crate::field::PrimeField::new(101).unwrap();
+    let (mut a, mut b) = (1, 1);
+    let mut data = Vec::new();
+    for _ in 0..30 {
+        data.push(field.add(a, b));
+        a = field.mul(a, 2);
+        b = field.mul(b, 3);
+    }
+    let recurrence = crate::hankel::minimal_recurrence(&data[..8], 101).unwrap();
+    let (h2, h3) = (
+        crate::hankel::determinant(&data, 2, 101).unwrap(),
+        crate::hankel::determinant(&data, 3, 101).unwrap(),
+    );
+    let predicted = crate::hankel::extend_recurrence(&data[..8], &recurrence, 22, 101).unwrap();
+    let discrepancies = predicted.iter().zip(&data).filter(|(x, y)| x != y).count();
+    d.say(format!(
+        "H₂ 行列式={h2}，H₃ 行列式={h3}；BM 前八項得 c={recurrence:?}"
+    ));
+    d.say(format!("預測後 22 項的不符數 = {discrepancies}"));
+    if recurrence == [5, 95] && h2 != 0 && h3 == 0 && discrepancies == 0 {
+        d.say(
+            "候選：S(t)=(2−5t)/(1−5t+6t²)；因 1−5t+6t²=(1−2t)(1−3t)，由原定義即可代數證明。"
+                .to_string(),
+        );
+    }
+    d.max_err = discrepancies as f64 + u8::from(recurrence != [5, 95] || h2 == 0 || h3 != 0) as f64;
+    d
+}
+
+/// D18 — infer a rational Hilbert series from standard monomials, then count by induction.
+pub fn affine_hilbert() -> Discovery {
+    let mut d = Discovery::new(
+        "D18",
+        "仿射節點 xy=0：有限分次計數到有理 Hilbert 級數",
+        "列舉 K[x,y]/(xy) 的前 12 個標準單項式基底，再以 lcm 容斥求 numerator；比較 x↔y 對偶",
+    );
+    let node = crate::monomial_ideal2!([1, 1]);
+    let counts: Vec<_> = (0..12)
+        .map(|degree| node.hilbert_function_direct(degree))
+        .collect();
+    let numerator = node.hilbert_numerator();
+    d.say(format!(
+        "h_0..h_11 = {counts:?}；H(t) 的分母 (1−t)²、numerator = {numerator:?}"
+    ));
+    d.say(format!(
+        "x↔y 後 numerator = {:?}",
+        node.swap_axes().hilbert_numerator()
+    ));
+    let ok = counts[0] == 1
+        && counts[1..].iter().all(|&h| h == 2)
+        && numerator == [1, 0, -1]
+        && node.swap_axes().hilbert_numerator() == numerator;
+    d.max_err = f64::from(!ok);
+    d.say("推導而非猜測：每個 d>0 的基底恰為 x^d、y^d；乘上變數並刪除含 xy 項給出歸納步。交換座標是分次代數同構。".to_string());
+    d
+}
+
+/// D19 — Pfaffian records volume but does not by itself certify symplecticity.
+pub fn symplectic_duality() -> Discovery {
+    let mut d = Discovery::new(
+        "D19",
+        "辛對偶與 Pfaffian：行列式不變量的充要性陷阱",
+        "構造 F₅ 的辛平移及一個 det=1、卻不保辛形式的映射；對照外平方的不變量",
+    );
+    let sp = crate::symplectic::Symplectic4::new(5).unwrap();
+    let t = sp.transvection([1, 2, 0, 1], 3);
+    let mut counterexample = sp.identity();
+    counterexample[0][0] = 4;
+    counterexample[1][1] = 4;
+    let pf = sp.pfaffian(sp.form()).unwrap();
+    d.say(format!(
+        "Pf(J)={pf}；辛平移 det={}，TᵀJT=J：{}",
+        sp.determinant(t),
+        sp.preserves_form(t)
+    ));
+    d.say(format!(
+        "對角反例 det={}，TᵀJT=J：{}；Pf(TᵀJT)=Pf(J)：{}",
+        sp.determinant(counterexample),
+        sp.preserves_form(counterexample),
+        sp.pfaffian(sp.pullback(sp.form(), counterexample)) == Some(pf)
+    ));
+    let ok = sp.preserves_form(t)
+        && sp.determinant(t) == 1
+        && sp.determinant(counterexample) == 1
+        && !sp.preserves_form(counterexample);
+    d.max_err = f64::from(!ok);
+    d.say("由 ω∧ω=2Pf(J)·vol 及拉回的自然性推得 Pf(TᵀJT)=det(T)Pf(J)。所以保辛 ⇒ det=1；反例表明反向不成立。".to_string());
     d
 }
 
@@ -950,5 +1031,8 @@ pub fn run_all() -> Vec<Discovery> {
         yukawa_normalisation(),
         mobius_offbyone(),
         legendre_relation_precision(),
+        hankel_rational(),
+        affine_hilbert(),
+        symplectic_duality(),
     ]
 }

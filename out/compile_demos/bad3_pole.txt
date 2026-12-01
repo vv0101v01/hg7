@@ -1,2 +1,8 @@
-error: denominator parameter is a non-positive integer: pole
+    Checking demos v0.1.0 (/home/user/workspace/hg7/demos)
+error: denominator parameter is a non-positive integer: pole before termination
+ --> src/bin/bad3_pole.rs:3:40
+  |
+3 |     let _f = hypergeom::pfq![1/2, 1/3; -2;];
+  |                                        ^^
+
 error: could not compile `demos` (bin "bad3_pole") due to 1 previous error

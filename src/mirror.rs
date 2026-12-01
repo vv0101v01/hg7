@@ -1,38 +1,27 @@
 //! Genus-one monodromy of the Legendre family, Picard–Fuchs and mirror symmetry.
 //!
-//! The Legendre curve `y² = x(x−1)(x−m)` has two periods `∮dx/y`; both satisfy
-//! `m(1−m) P'' + (1−2m) P' − ¼ P = 0`, whose symmetrised version
-//! `θ² − m(θ+¼)² = 0` has solutions `₂F₁(½,½;1;m)` twice. Around the three singular
-//! points the monodromies are
-//! * `M₀ = [[1,0],[1,1]]` — the log branch: `log m → log m + 2πi` shifts `ω₁` by `ω₀`,
-//! * `M₁ = −I` — the conifold exponent is `½`, so `s^{1/2} → −s^{1/2}`,
-//! * `M_∞ = −M₀^{−1}` — forced by `M₀M₁M_∞ = I`; guessing `M_∞ = −I` outright breaks
-//!   it, which is exactly what the unit test caught.
+//! The Legendre curve `y² = x(x−1)(x−m)` has periods satisfying
+//! `m(1−m) P'' + (1−2m) P' − ¼ P = 0`, or `θ² − m(θ+½)² = 0`.
+//! In the basis `(K(m), i K(1−m))`, counterclockwise loops around 0 and 1 give
+//! `M₀ = [[1,0],[2,1]]` and `M₁ = [[1,−2],[0,1]]` respectively: **both** points have
+//! repeated exponent zero and logarithmic (unipotent) monodromy. Their product fixes
+//! `M_∞ = (M₀M₁)⁻¹ = [[−3,2],[−2,1]]`, with eigenvalue −1 at infinity.
+//! The previous `M₁ = −I` had the wrong local exponents and passed a test that checked
+//! only the product of hard-coded matrices.
 //!
-//! ## What the σ data does and does not determine
+//! ## Yukawa normalization (quintic only)
 //!
-//! For all three families the identity `K(z) = κ (dq/dz)³` holds *identically* in the A-model
-//! normalisation (`q = z + O(z²)`), verified to the last bit in both the mpmath prototype and
-//! this module. What does **not** follow — and was believed for several hours — is that
-//! `κ (dq/dz)³` written in the *flat* coordinate `q` gives the Gromov–Witten generating
-//! series `K_A(q) = κ + Σ_d n_d d³ q^d/(1−q^d)`. Composing with `z(q)` is not enough: the
-//! quintic comes out `5 + 23100q + …` against the true `5 + 2875q + …`, and no product of the
-//! obvious factors (`ω₀^{±2}`, `ω₀′`, `(z/q)^{±3}`, `(1−z/z_sing)^{±1}`) repairs it —
-//! an exhaustive search over 16³ products of the natural series was run and found nothing.
-//! The missing ingredient is the metric factor that converts `ω₀` into a canonically
-//! normalised period; the two-term data `(c_n, σ_n)` used here do not determine it.
-//!
-//! Consequences, deliberate and kept: [`yukawa_in_q`] is *documented* as the pulled-back
-//! A-model form (not a GW generator), [`instanton_numbers`] is exercised on the *literature*
-//! `K_A(q)` (Möbius inversion is the algorithm under test), and the falsified variant
-//! `yukawa_wrong_in_q` has been **deleted** rather than left as a decoy.
-//!
-//! **Two corrections the tests forced on the mirror-map code, both kept as history:**
-//! (i) the tail of the Euler–Maclaurin-type series was evaluated with `exp` instead of a
-//! power; (ii) the Legendre "conifold" family is `₂F₁(½,½;1;z)` (coefficients `((½)ₙ/n!)²`),
-//! not `Σ C(2n,n) zⁿ`.
-
-use crate::cx::{cr, powc};
+//! `κ(dq/dz)³` is a *trial expression* defined by [`mirror`], not an A-model coupling:
+//! its pullback begins `5 + 23100q + …` instead of `5 + 2875q + …`. For the quintic the
+//! additional B-model datum is `C_zzz = 5/[z³(1−3125z)]`. Dividing by the square of the
+//! holomorphic period and transforming to `t = log q` gives
+//! ```text
+//! K_A(q) = 5 / [(1−3125z) ω₀(z)²] · [q/(z dq/dz)]³ |_(z=z(q)).
+//! ```
+//! [`quintic_yukawa_in_q`] implements this formula. The Lambert expansion is
+//! `K_A(q) = 5 + Σ_d n_d d³ q^d/(1−q^d)`, so `[q^m]K_A = Σ_(d|m) d³ n_d`.
+//! This B-model coupling is an *extra geometric input*, not a theorem inferred from a
+//! failed finite search. The older search only refuted the particular trial expression.
 
 // ---------------------------------------------------------------------------------
 // power series with real coefficients (derivations, inversion, composition)
@@ -153,8 +142,9 @@ pub struct Family {
     pub kappa: f64,
     /// the conifold (or orbifold) singular point
     pub z_sing: f64,
-    /// local exponent of the period at `z_sing`
-    pub exponent: f64,
+    /// `θ^r ω₀ = pf_scale · z · ∏(θ+λ)ω₀`, with r = pf_roots.len().
+    pub pf_scale: f64,
+    pub pf_roots: &'static [f64],
 }
 
 fn fact(n: usize) -> f64 {
@@ -178,7 +168,8 @@ pub fn quintic() -> Family {
         sigma: |n| 5.0 * (harmonic(5 * n) - harmonic(n)),
         kappa: 5.0,
         z_sing: 5f64.powi(-5),
-        exponent: 0.2,
+        pf_scale: 3125.0,
+        pf_roots: &[0.2, 0.4, 0.6, 0.8],
     }
 }
 
@@ -190,11 +181,13 @@ pub fn p2() -> Family {
         sigma: |n| 3.0 * (harmonic(3 * n) - harmonic(n)),
         kappa: 3.0,
         z_sing: 3f64.powi(-3),
-        exponent: 1.0 / 3.0,
+        pf_scale: 27.0,
+        pf_roots: &[1.0 / 3.0, 2.0 / 3.0],
     }
 }
 
-/// The conifold: the Legendre family `Σ ((½)_n/n!)² zⁿ = ₂F₁(½,½;1;z)`, `κ = 0`, no instantons.
+/// Legendre family `Σ ((½)_n/n!)² zⁿ = ₂F₁(½,½;1;z)`; historical API name,
+/// with `κ=0` used only as a trial-coupling placeholder (not a physical conifold).
 pub fn conifold() -> Family {
     Family {
         name: "conifold",
@@ -202,7 +195,8 @@ pub fn conifold() -> Family {
         sigma: |n| 2.0 * (harmonic(2 * n) - harmonic(n)),
         kappa: 0.0,
         z_sing: 1.0,
-        exponent: 0.5,
+        pf_scale: 1.0,
+        pf_roots: &[0.5, 0.5],
     }
 }
 
@@ -218,8 +212,9 @@ pub fn periods(f: Family, n: usize) -> (Ser, Ser) {
     (Ser::new(w0), Ser::new(s))
 }
 
-/// Mirror map and Yukawa coupling, both as power series in `z`:
-/// `q(z) = z exp(ω₁/ω₀ − log z)` and `K(z) = κ (dq/dz)³`.
+/// Mirror map and a *diagnostic trial coupling*, both as power series in `z`:
+/// `q(z) = z exp(ω₁/ω₀ − log z)` and `K_trial(z) = κ (dq/dz)³`.
+/// The latter is not the geometric Yukawa coupling; see [`quintic_yukawa_in_q`].
 pub fn mirror(f: Family, n: usize) -> (Ser, Ser) {
     let (w0, s) = periods(f, n);
     // S(z) = ω₁ − ω₀ log z, so q/z = exp(S/ω₀)
@@ -246,6 +241,9 @@ pub fn mirror(f: Family, n: usize) -> (Ser, Ser) {
 /// what produced the old `z(q) = q + 0·q² + 59289999·q³`: a zero quadratic coefficient for
 /// a map whose inverse must begin `q − 770q²`. [`roundtrip_check`] is the guard.
 pub fn invert_mirror(f: Family, n: usize) -> Option<Ser> {
+    if n < 2 {
+        return None;
+    }
     let (q, _) = mirror(f, n);
     if q.0.len() < 2 || q.0[1] == 0.0 {
         return None;
@@ -276,94 +274,194 @@ fn compose(g: &Ser, f: &Ser, n: usize) -> Ser {
     acc
 }
 
-/// The A-model coupling `κ (dq/dz)³` **pulled back** to the flat coordinate: `K(q) = K(z(q))`.
-///
-/// Its leading term is `κ` and its next coefficients are *not* the Gromov–Witten invariants
-/// (quintic: `5 + 23100q + …`, whereas `K_A(q)` starts `5 + 2875q + …`). See the module note
-/// "what the σ data does and does not determine".
+/// Pull back the *trial* `κ(dq/dz)³` to q. This is not the geometric Yukawa coupling.
+/// For the quintic it begins `5 + 23100q + …`, while the correctly normalized coupling
+/// in [`quintic_yukawa_in_q`] starts `5 + 2875q + …`.
 pub fn yukawa_in_q(f: Family, n: usize) -> Option<Ser> {
-    let (_, kz) = mirror(f, n);
     let zq = invert_mirror(f, n)?;
-    Some(compose(&kz, &zq, n))
+    let (_, trial) = mirror(f, n);
+    Some(compose(&trial, &zq, n))
 }
 
-/// Diagnostic: `max |(q∘z(q))[k] − [k=1]|`, i.e. how far the composed map is from the
-/// **identity series** `(0, 1, 0, 0, …)`. This is the right target: `q(z(q)) = q` is an
-/// identity of *functions*, not of coefficient vectors. (Comparing against `q`'s own Taylor
-/// coefficients instead made a perfect inversion look like a 100 % error.)
-pub fn roundtrip_check(f: Family, n: usize) -> f64 {
+/// Correctly normalized quintic Yukawa series in the flat coordinate q, to `q^(n−1)`.
+/// Uses the extra geometric datum `C_zzz = 5/(z³(1−3125z))`, the holomorphic period
+/// `ω₀`, and the Jacobian `dt/dz` for `t=log q`. This is not valid for other families.
+/// At high orders the f64 coefficient cancellation warrants arbitrary-precision arithmetic.
+pub fn quintic_yukawa_in_q(n: usize) -> Option<Ser> {
+    if n < 2 {
+        return None;
+    }
+    let f = quintic();
+    let (w0, _) = periods(f, n);
+    let (q, _) = mirror(f, n.checked_add(1)?);
+    let q_over_z = Ser::new(q.0[1..=n].to_vec());
+    let ratio = q_over_z.mul(&q.deriv(n).inv(n)?, n); // q / (z dq/dz)
+    let inverse_period_sq = w0.mul(&w0, n).inv(n)?;
+    let inverse_discriminant = Ser::new(vec![1.0, -1.0 / f.z_sing]).inv(n)?;
+    let k_z = ratio
+        .mul(&ratio, n)
+        .mul(&ratio, n)
+        .mul(&inverse_period_sq, n)
+        .mul(&inverse_discriminant, n)
+        .scale(f.kappa, n);
+    let zq = invert_mirror(f, n)?;
+    Some(compose(&k_z, &zq, n))
+}
+
+/// Recover the first `n−1` quintic instanton numbers from the normalized Yukawa series.
+pub fn quintic_instanton_numbers(n: usize) -> Option<Vec<f64>> {
+    let yukawa = quintic_yukawa_in_q(n)?;
+    Some(instanton_from(&yukawa, n))
+}
+
+// Residuals and natural coefficient scales of q(z(q)) − q. High-degree quintic
+// coefficients are enormous, so an *absolute* 1e3 residual may be f64 roundoff.
+fn roundtrip_errors(f: Family, n: usize) -> Option<Vec<(f64, f64)>> {
+    if n < 2 {
+        return None;
+    }
     let (q, _) = mirror(f, n);
-    match invert_mirror(f, n) {
-        Some(zq) => {
-            let back = compose(&q, &zq, n);
-            let id = |k: usize| if k == 1 { 1.0 } else { 0.0 };
-            back.0
+    let zq = invert_mirror(f, n)?;
+    let back = compose(&q, &zq, n);
+    if q.0
+        .iter()
+        .chain(&zq.0)
+        .chain(&back.0)
+        .any(|v| !v.is_finite())
+    {
+        return None;
+    }
+    Some(
+        back.0
+            .iter()
+            .enumerate()
+            .map(|(k, actual)| {
+                let expected = if k == 1 { 1.0 } else { 0.0 };
+                (
+                    (actual - expected).abs(),
+                    q.0[k].abs().max(zq.0[k].abs()).max(1.0),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// Maximum *absolute* coefficient residual of `q(z(q))−q`; useful at low order only.
+pub fn roundtrip_check(f: Family, n: usize) -> f64 {
+    roundtrip_errors(f, n)
+        .map(|errors| errors.iter().map(|&(r, _)| r).fold(0.0f64, f64::max))
+        .unwrap_or(f64::INFINITY)
+}
+
+/// Coefficientwise relative backward error, scaled by the map and inverse coefficients.
+/// This remains informative when high-order coefficients dwarf f64 absolute precision.
+pub fn roundtrip_relative(f: Family, n: usize) -> f64 {
+    roundtrip_errors(f, n)
+        .map(|errors| {
+            errors
                 .iter()
-                .enumerate()
-                .map(|(k, a)| (a - id(k)).abs())
+                .map(|&(r, scale)| r / scale)
                 .fold(0.0f64, f64::max)
-        }
-        None => f64::INFINITY,
-    }
+        })
+        .unwrap_or(f64::INFINITY)
 }
 
-/// Instanton numbers from the **computed** mirror data. This is `instanton_from` applied to
-/// `yukawa_in_q`, which is the pulled-back A-model form, *not* the GW generator — so these
-/// numbers are not integers and are not supposed to be (D14). For the certified statement see
-/// T43, which feeds the *literature* `K_A(q)` through the same inversion and recovers
-/// `2875, 609250, 317206375, 242467530000, …` exactly.
-pub fn instanton_numbers(f: Family, n: usize) -> Vec<f64> {
-    match yukawa_in_q(f, n) {
-        Some(kq) => instanton_from(&kq, n),
-        None => vec![],
-    }
-}
-
-/// Möbius inversion for **any** candidate `K(q)` series, so a wrong guess can be tested too.
+/// Möbius inversion of a Yukawa *Lambert* series, if the supplied coefficients are
+/// from `K_A(q) = κ + Σ_d n_d d³ q^d/(1−q^d)`; returns n₁,…,n_(n−1).
+///
+/// Let `K_m = [q^m]K_A`. Then `K_m = Σ_(d|m) d³ n_d` and
+/// `n_m = (K_m − Σ_(d|m, d<m) d³ n_d)/m³`. A round-trip of fabricated coefficients
+/// only checks this inversion, not the geometric origin of the input.
 pub fn instanton_from(kq: &Ser, n: usize) -> Vec<f64> {
-    // K_A(q) = κ + Σ_d n_d Σ_{k≥1} k³ q^{dk}, so the coefficient of q^d is
-    //     K_d = Σ_{k|d} k³ n_{d/k} = n_d + Σ_{k|d, k>1} k³ n_{d/k}.
-    // The m = 1 term *is* n_d: the inversion subtracts the known contributions and divides
-    // by **nothing** — 1³ = 1. Dividing by d³ as well (this module's bug) is the classic
-    // small-prime confusion and returned 76156.25 in place of 609250.
-    let mut nn = vec![0.0f64; n];
-    for d in 1..n {
-        let mut acc = kq.0[d];
-        for m in 2..=d {
-            if d % m == 0 {
-                acc -= (m as f64).powi(3) * nn[d / m];
+    assert!(n <= kq.0.len(), "not enough Yukawa coefficients");
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut numbers = vec![0.0f64; n];
+    for m in 1..n {
+        let mut residual = kq.0[m];
+        for d in 1..m {
+            if m.is_multiple_of(d) {
+                residual -= (d as f64).powi(3) * numbers[d];
             }
         }
-        nn[d] = acc;
+        numbers[m] = residual / (m as f64).powi(3);
     }
-    nn[1..].to_vec()
+    numbers[1..].to_vec()
 }
 
-/// The three monodromies `(M₀, M₁, M_∞)` of the Legendre family; their product is `I`.
+/// Exact finite Lambert coefficients `K_m = Σ_(d|m) d³ n_d` in `i128`.
+/// Returns `None` on integer overflow; the leading element is `κ`.
+pub fn lambert_coefficients_exact(kappa: i128, numbers: &[i128]) -> Option<Vec<i128>> {
+    let len = numbers.len().checked_add(1)?;
+    let mut coefficients = vec![0i128; len];
+    coefficients[0] = kappa;
+    for (i, &number) in numbers.iter().enumerate() {
+        let degree = i + 1;
+        let cube = i128::try_from(degree).ok()?.checked_pow(3)?;
+        let contribution = number.checked_mul(cube)?;
+        for multiple in (degree..len).step_by(degree) {
+            coefficients[multiple] = coefficients[multiple].checked_add(contribution)?;
+        }
+    }
+    Some(coefficients)
+}
+
+/// Exact inversion of integer Lambert coefficients. `None` means overflow or a
+/// nonintegral n_d; integrality is an *observed arithmetic property* of the input,
+/// not guaranteed for arbitrary sequences.
+pub fn instanton_from_exact(coefficients: &[i128]) -> Option<Vec<i128>> {
+    let mut numbers = vec![0i128; coefficients.len()];
+    for m in 1..coefficients.len() {
+        let mut residual = coefficients[m];
+        for d in 1..m {
+            if m.is_multiple_of(d) {
+                let cube = i128::try_from(d).ok()?.checked_pow(3)?;
+                residual = residual.checked_sub(cube.checked_mul(numbers[d])?)?;
+            }
+        }
+        let cube = i128::try_from(m).ok()?.checked_pow(3)?;
+        if residual % cube != 0 {
+            return None;
+        }
+        numbers[m] = residual / cube;
+    }
+    Some(numbers.get(1..)?.to_vec())
+}
+
+/// Monodromies `(M₀, M₁, M_∞)` in the basis `(K(m), i K(1−m))`.
+/// Near 0 and 1 the logarithmic terms give the off-diagonal ±2, while
+/// `M₀ M₁ M_∞ = I` determines the matrix at infinity.
 pub fn legendre_monodromy() -> [[[f64; 2]; 2]; 3] {
-    let m0 = [[1.0, 0.0], [1.0, 1.0]];
-    let m1 = [[-1.0, 0.0], [0.0, -1.0]];
-    let minf = [[-1.0, 0.0], [1.0, -1.0]];
+    let m0 = [[1.0, 0.0], [2.0, 1.0]];
+    let m1 = [[1.0, -2.0], [0.0, 1.0]];
+    let minf = [[-3.0, 2.0], [-2.0, 1.0]];
     [m0, m1, minf]
 }
 
-/// Residual of `θ^r ω₀ − κ z ∏(θ+λ_j) ω₀` — zero means the series solves its own ODE.
-pub fn check_pf(f: Family, z: f64, n: usize) -> f64 {
-    let (kappa, roots) = match f.name {
-        "quintic P⁴[5]" => (3125.0, vec![0.2, 0.4, 0.6, 0.8]),
-        "local P²" => (27.0, vec![1.0 / 3.0, 2.0 / 3.0]),
-        _ => (1.0, vec![0.5]),
-    };
-    let r = roots.len();
-    let c: Vec<f64> = (0..n).map(|k| (f.c)(k)).collect();
-    let power: Vec<f64> = (0..n).map(|k| powc(cr(z), cr(k as f64)).re).collect();
-    let lhs: f64 = (0..n)
-        .map(|k| (k as f64).powi(r as i32) * c[k] * power[k])
-        .sum();
-    let rhs: f64 = (0..n)
-        .map(|k| kappa * z * roots.iter().map(|l| k as f64 + l).product::<f64>() * c[k] * power[k])
-        .sum();
-    (lhs - rhs).abs()
+/// Maximum coefficientwise relative error of the Picard–Fuchs recurrence:
+/// `k^r c_k = pf_scale · ∏_j(k−1+λ_j)c_(k−1)` for 1 ≤ k < n.
+/// Checking each coefficient avoids hiding a wrong recurrence by evaluating at tiny z.
+pub fn check_pf_coefficients(f: Family, n: usize) -> f64 {
+    if n < 2 || f.pf_roots.is_empty() {
+        return f64::INFINITY;
+    }
+    let mut worst = 0.0f64;
+    for k in 1..n {
+        let lhs = (k as f64).powi(f.pf_roots.len() as i32) * (f.c)(k);
+        let rhs = f.pf_scale
+            * f.pf_roots
+                .iter()
+                .map(|&root| k as f64 - 1.0 + root)
+                .product::<f64>()
+            * (f.c)(k - 1);
+        let error = (lhs - rhs).abs() / lhs.abs().max(rhs.abs()).max(1.0);
+        if !error.is_finite() {
+            return f64::INFINITY;
+        }
+        worst = worst.max(error);
+    }
+    worst
 }
 
 #[cfg(test)]
@@ -372,7 +470,7 @@ mod tests {
 
     #[test]
     fn legendre_family_period_is_ellipk() {
-        // ω₀ for the conifold family = ₂F₁(½,½;1;4z) and equals (2/π)K(4z)
+        // ω₀ for the Legendre family = ₂F₁(½,½;1;z) = (2/π)K(z).
         let (w0, _) = periods(conifold(), 12);
         let z: f64 = 0.1;
         let v: f64 =
@@ -382,6 +480,23 @@ mod tests {
                 .sum();
         let want = crate::elliptic::ellip_k(z).re * 2.0 / std::f64::consts::PI;
         assert!((v - want).abs() < 1e-13, "{v} vs {want}");
+    }
+
+    #[test]
+    fn exact_lambert_inversion_uses_degree_cubes() {
+        let numbers = [
+            2875,
+            609250,
+            317206375,
+            242467530000,
+            229305888887625,
+            248249742118022000,
+        ];
+        let coefficients = lambert_coefficients_exact(5, &numbers).unwrap();
+        assert_eq!(coefficients[2], 4_876_875);
+        assert_eq!(instanton_from_exact(&coefficients), Some(numbers.to_vec()));
+        assert_eq!(instanton_from_exact(&[5, 1, 2]), None);
+        assert_eq!(lambert_coefficients_exact(5, &[1, i128::MAX]), None);
     }
 
     #[test]
@@ -399,5 +514,9 @@ mod tests {
         let p = mul(mul(m0, m1), minf);
         assert!((p[0][0] - 1.0).abs() < 1e-12 && (p[1][1] - 1.0).abs() < 1e-12);
         assert!(p[0][1].abs() < 1e-12 && p[1][0].abs() < 1e-12);
+        assert_eq!((m0[0][0] + m0[1][1], m0[1][0]), (2.0, 2.0));
+        assert_eq!((m1[0][0] + m1[1][1], m1[0][1]), (2.0, -2.0));
+        assert_eq!(minf[0][0] + minf[1][1], -2.0);
+        assert_eq!(minf[0][0] * minf[1][1] - minf[0][1] * minf[1][0], 1.0);
     }
 }

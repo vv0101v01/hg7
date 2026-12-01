@@ -1,0 +1,19 @@
+    Checking demos v0.1.0 (/home/user/workspace/hg7/demos)
+error[E0080]: evaluation panicked: redundant generators or more than 12 generators
+  --> src/bin/bad8_redundant_ideal.rs:2:53
+   |
+ 2 | const BAD: hypergeom::geometry::MonomialIdeal2<2> = hypergeom::monomial_ideal2!([1, 1], [2, 1]); // xy divides x²y
+   |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `BAD` failed inside this call
+   |
+note: inside `MonomialIdeal2::<2>::new`
+  --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panic.rs:61:8
+   |
+   = note: the failure occurred here
+   |
+  ::: /home/user/workspace/hg7/src/geometry.rs:56:21
+   |
+56 |             None => panic!("redundant generators or more than 12 generators"),
+   |                     --------------------------------------------------------- in this macro invocation
+
+For more information about this error, try `rustc --explain E0080`.
+error: could not compile `demos` (bin "bad8_redundant_ideal") due to 1 previous error

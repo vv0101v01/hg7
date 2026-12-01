@@ -175,10 +175,9 @@ pub fn eval(a: C, b: C, c: C, z: C) -> Eval {
             condition: 1.0,
         };
     }
-    if let Some(d) = termination_degree(&[a, b]) {
+    if termination_degree(&[a, b]).is_some() {
         let mut e = Pfq::new(&[a, b], &[c]).eval(z);
         e.strategy = "polynomial";
-        let _ = d;
         return e;
     }
     if (c - a).norm() < 1e-13 {

@@ -1,2 +1,2 @@
-theorems 44/44 passed
-elapsed 0.44 s
+theorems 51/51 passed
+elapsed 0.65 s

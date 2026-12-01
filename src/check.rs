@@ -1,8 +1,8 @@
-//! The certificate format produced by every `#[theorem]` experiment.
+//! Measurement records for `#[theorem]` experiments (regression checks, not formal proofs).
 
 use crate::cx::{C, rel_err};
 
-/// Signature of a certified theorem: a nullary function returning its measurement record.
+/// Signature of a check: a nullary function returning its measurement record.
 pub type TheoremFn = fn() -> Check;
 
 #[derive(Clone, Debug)]
@@ -75,12 +75,30 @@ impl Check {
         self.detail.push('\n');
     }
     pub fn passed(&self, tol: f64) -> bool {
-        self.max_err <= tol
+        self.samples > 0
+            && tol.is_finite()
+            && tol >= 0.0
+            && self.max_err.is_finite()
+            && self.max_err <= tol
     }
 }
 
 impl Default for Check {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Check;
+
+    #[test]
+    fn empty_and_nonfinite_experiments_never_pass() {
+        let mut check = Check::new();
+        assert!(!check.passed(1e-12));
+        check.abs_cmp(f64::NAN, 0.0, "invalid sample");
+        assert!(!check.passed(1e-12));
+        assert!(!check.passed(f64::INFINITY));
     }
 }

@@ -6,7 +6,7 @@
 //! the same term-ratio driver powers everything. Products are used throughout instead of
 //! Γ quotients, so nothing blows up at roots of unity.
 
-use crate::cx::{C, cr, powc};
+use crate::cx::{C, cr};
 
 /// `(a; q)_n = ∏_{j<n} (1 − a q^j)`.
 pub fn qpoch(a: C, q: C, n: usize) -> C {
@@ -21,24 +21,26 @@ pub fn qpoch(a: C, q: C, n: usize) -> C {
 
 /// `(a; q)_∞ = ∏_{j≥0} (1 − a q^j)` for |q| < 1.
 ///
-/// The stopping test must look at the *remaining tail*, not at one factor: for `q = 0.1` the
-/// first several factors are all O(1) and only later ones freeze, so "stop when a factor is
-/// within 1e-34 of 1" silently truncates the product and the Rogers–Ramanujan identity fails
-/// by 11 %. Truncating once `|a q^j| < 1e-14 · (1−|q|)` bounds the tail by ~1e-14.
+/// Stops using the geometric tail scale `|a q^j|/(1−|q|)`; this is a numerical
+/// heuristic, not a rigorous bound on the *relative* error near a zero of the product.
+/// Invalid `q` returns NaN rather than a silently truncated product.
 pub fn qpoch_inf(a: C, q: C) -> C {
+    let qabs = q.norm();
+    if !qabs.is_finite() || qabs >= 1.0 || !a.is_finite() {
+        return C::new(f64::NAN, f64::NAN);
+    }
     let mut acc = cr(1.0);
     let mut qj = cr(1.0);
-    let qabs = q.norm();
     let stop = 1e-15 * (1.0 - qabs).max(1e-6);
     for _ in 0..20_000 {
         let term = a * qj;
         if term.norm() < stop {
-            break;
+            return acc;
         }
         acc *= cr(1.0) - term;
         qj *= q;
     }
-    acc
+    C::new(f64::NAN, f64::NAN)
 }
 
 /// Gauss q-binomial `[n choose k]_q = (q;q)_n / ((q;q)_k (q;q)_{n−k})`.
@@ -91,6 +93,9 @@ pub fn rogers_szego(n: usize, y: C, q: C) -> C {
 /// exponent stay in step. An off-by-one there shifts the whole series by `q²` — the
 /// failure that first made this sum disagree with the product side by 60 %.
 pub fn rogers_ramanujan_sum(q: C) -> C {
+    if !q.is_finite() || q.norm() >= 1.0 {
+        return C::new(f64::NAN, f64::NAN);
+    }
     let mut sum = cr(1.0);
     let mut qk2 = q; // q^{k²} for k = 1
     let mut qpow = q; // q^k
@@ -116,32 +121,22 @@ pub fn rogers_ramanujan_sum(q: C) -> C {
     sum
 }
 
-/// Product side: `1 / ((q; q^5)_∞ (q; q^4)_∞)`.
+/// First Rogers–Ramanujan product: `1 / ((q; q⁵)_∞ (q⁴; q⁵)_∞)`.
 ///
-/// Written as `(1−q)^{-1} · ∏_{j≥1}(1−q^{5j+1})^{-1} · ∏_{j≥1}(1−q^{4j+1})^{-1}`. The two
-/// formulations differ by exactly one factor `(1−q)^{-2}`, and that single factor was an
-/// 11 %–67 % discrepancy for q = 0.1 … 0.7 — found only when the theorem was certified.
+/// The exponents are 1,6,11,… and 4,9,14,… (residues ±1 mod 5), not
+/// 1,6,11,… and 1,5,9,… . This correction is checked against the *sum* in T38.
 pub fn rogers_ramanujan_product(q: C) -> C {
-    // (q; q^5)_∞ = ∏_{j≥0}(1 − q^{5j+1}) and (q; q^4)_∞ = ∏_{j≥0}(1 − q^{4j+1}):
-    // exponents 1, 6, 11, … and 1, 5, 9, … — arithmetic progressions. Multiplying by
-    // (1−q^{mj}) instead (the geometric reading) is the mistake that cost 10/9 here.
-    let mut acc = cr(1.0);
-    let (mut e5, mut e4) = (1u32, 1u32); // 5j+1 and 4j+1
-    for _ in 0..2000 {
-        let f = (cr(1.0) - powc(q, cr(e5 as f64))) * (cr(1.0) - powc(q, cr(e4 as f64)));
-        acc *= f;
-        e5 += 5;
-        e4 += 4;
-        if powc(q, cr(e4 as f64)).norm() < 1e-300 {
-            break;
-        }
+    if !q.is_finite() || q.norm() >= 1.0 {
+        return C::new(f64::NAN, f64::NAN);
     }
-    cr(1.0) / acc
+    let q5 = q.powu(5);
+    cr(1.0) / (qpoch_inf(q, q5) * qpoch_inf(q.powu(4), q5))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cx::powc;
 
     #[test]
     fn qbinom_tends_to_binomial() {

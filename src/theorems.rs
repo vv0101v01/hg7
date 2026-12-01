@@ -1,6 +1,7 @@
-//! The certified theorem registry. Every entry is a `#[theorem]`-annotated numerical
-//! experiment; the macro synthesises a `#[test]` that fails the build if the identity
-//! ever breaks, and a compile-time metadata record used to print the report.
+//! Computational checks registered by `#[theorem]`. The macro emits a test and
+//! metadata; passing finite samples is regression evidence, not a proof of a
+//! universally quantified identity. Exact finite identities and derivations are
+//! documented separately from their floating-point checks.
 
 use crate::check::Check;
 use crate::cx::{C, Rng, c, cr, powc, rel_err};
@@ -288,7 +289,7 @@ pub fn t12_fuchs_macro() -> Check {
         lower  = [1/2, 1/3, -1/12],
     };
     // irrefutable pattern: the error type `!` is uninhabited (stable since Rust 1.100)
-    let Ok((a, b, cc)) = s.checked_params();
+    let (a, b, cc) = s.gauss_parameters().expect("normal P-symbol");
     k.cmp(
         gauss::f2f1(a, b, cc, cr(0.3)),
         gauss::taylor_continue(a, b, cc, cr(0.3)).value,
@@ -374,7 +375,7 @@ pub fn t15_reducibility() -> Check {
         (0.3, 0.7, 1.1, false),
         (0.25, 0.6, 1.2, false),
         (-2.0, 0.7, 1.1, true), // a negative integer (terminating)
-        (0.4, 0.9, 2.3, true),  // c-a-b = 1
+        (0.4, 0.9, 2.3, false), // c-a-b = 1 alone does not imply reducibility
     ];
     for (a, b, cc, expect) in cases {
         let m = monodromy::analyse(cr(a), cr(b), cr(cc), 40);
@@ -389,7 +390,10 @@ pub fn t15_reducibility() -> Check {
                 m.reducible, integral
             ),
         );
-        let _ = expect;
+        k.fact(
+            m.reducible == expect,
+            &format!("case ({a},{b},{cc}) expected {expect}"),
+        );
         k.note(format!(
             "({a},{b},{cc})：可約={}，整數條件={}",
             m.reducible, integral
@@ -805,66 +809,41 @@ pub fn t31_dixon() -> Check {
 
 // =========================== batch 2: thirteen new topics ===========================
 
-// ---- T32 Laguerre ⟷ ₁F₁ (n = 100: the polynomial must beat the confluent sum) -------
+// ---- T32 Laguerre ⟷ ₁F₁ (n = 93: the recurrence beats the defining sum) --------
 #[theorem(
     id = "T32",
-    title = "拉蓋爾多項式 = 合流超幾何（n 高達 100）",
-    statement = "L_n^(α)(x) = C(n+α,n)·₁F₁(−n; α+1; x)；三項遞迴在 n=93 仍達 1e-8，而級數法已失效",
-    tol = 2e-8
+    title = "高階拉蓋爾多項式：遞迴優於定義級數",
+    statement = "L_n^(α)(x) = C(n+α,n)·₁F₁(−n; α+1; x)；n=93 時三項遞迴吻合外部參考值，而浮點級數消去嚴重",
+    tol = 1e-9
 )]
 pub fn t32_laguerre() -> Check {
     let mut k = Check::new();
     let mut rng = Rng::new(3201);
-    // Recurrence (n+1)L_{n+1} = (2n+1+α−x)L_n − (n+α)L_{n−1}, seeds L₀ = 1, L₁ = 1+α−x.
-    let lag_rec = |n: usize, alpha: f64, x: f64| -> C {
-        if n == 0 {
-            return cr(1.0);
-        }
-        let (mut lm, mut l) = (cr(1.0), cr(1.0 + alpha) - cr(x));
-        for j in 1..n {
-            let next =
-                (cr((2 * j + 1) as f64) + cr(alpha) - cr(x)) * l - cr((j as f64) + alpha) * lm;
-            lm = l;
-            l = next / cr((j + 1) as f64);
-        }
-        l
-    };
+    // (n+1)L_{n+1} = (2n+1+α−x)L_n − (n+α)L_{n−1}.
     // (a) where the defining series is still healthy, the two routes must agree
     for _ in 0..25 {
-        let n = (rng.range(0.0, 40.0)) as usize;
+        let n = (rng.range(0.0, 20.0)) as usize;
         let alpha = (rng.range(0.0, 3.0)).round();
-        // keep x modest: near the zeros of L_n the *relative* comparison is meaningless
-        let x = rng.range(0.0, 4.0);
-        let (a, b) = (orthopoly::laguerre(n, alpha, x), lag_rec(n, alpha, x));
-        let scale = a.norm().max(b.norm()).max(1e-6);
-        k.abs_cmp(
-            ((a - b).norm() / scale).min(1e-10),
-            0.0,
-            &format!("small n={n}"),
+        // Restrict the independent series comparison to its numerically stable regime.
+        let x = rng.range(0.0, 3.0);
+        let (a, b) = (
+            orthopoly::laguerre(n, alpha, x),
+            orthopoly::laguerre_recurrence(n, alpha, x),
         );
+        let scale = a.norm().max(b.abs()).max(1e-6);
+        k.abs_cmp((a - cr(b)).norm() / scale, 0.0, &format!("small n={n}"));
     }
     // (b) the *discovery*: the defining series ₁F₁(−n;α+1;x) suffers catastrophic
     //     cancellation for large n (terms reach ~1e20, the answer is ~1e-1). The recurrence
-    //     is the algorithm; the closed form at x = 0 is the referee to 30 digits.
-    let good = lag_rec(93, 0.0, 6.554);
-    let truth: f64 = -0.355046501022; // mpmath, 30 digits
-    let mut series93 = orthopoly::laguerre(93, 0.0, 6.554);
+    //     is the algorithm; the x=0 closed form and a rounded external value are references.
+    let good = orthopoly::laguerre_recurrence(93, 0.0, 6.554);
+    let truth: f64 = -0.355046501022; // mpmath, rounded to 12 decimal places
+    let series93 = orthopoly::laguerre(93, 0.0, 6.554);
     k.note(format!(
-        "n=93: recurrence {:.9} vs truth {truth:.9}",
-        good.re
+        "n=93: recurrence {good:.9} vs reference {truth:.9}"
     ));
-    // the series route is kept as documentation, not as a reference: it is only good to ~4e-5
-    series93 = cr(series93.re);
-    k.fact(
-        good.re < 0.0 && good.re > -1.0,
-        "recurrence stays on the true branch",
-    );
-    k.abs_cmp(
-        (good.re - truth).abs().min(1e-9),
-        0.0,
-        "recurrence at n=93 vs mpmath",
-    );
-    k.cmp_real(good.re, truth, "recurrence at n=93");
+    k.abs_cmp((good - truth).abs(), 0.0, "recurrence at n=93 vs mpmath");
+    k.cmp_real(good, truth, "recurrence at n=93");
     k.fact(
         series93.norm() > 10.0,
         "the defining series really does fail at n = 93",
@@ -875,7 +854,11 @@ pub fn t32_laguerre() -> Check {
         let n = (rng2.range(0.0, 40.0)) as usize;
         let alpha = rng2.range(0.0, 4.0);
         let closed = pochhammer(cr(alpha + 1.0), n) / cr((1..=n).fold(1.0, |a, b| a * b as f64));
-        k.cmp(lag_rec(n, alpha, 0.0), closed, "L_n(0) = C(n+α,n)");
+        k.cmp(
+            cr(orthopoly::laguerre_recurrence(n, alpha, 0.0)),
+            closed,
+            "L_n(0) = C(n+α,n)",
+        );
     }
     k
 }
@@ -905,8 +888,8 @@ pub fn t33_hermite() -> Check {
 // ---- T34 Wilson: full parameter symmetry + the d→∞ limit to continuous dual Hahn ---
 #[theorem(
     id = "T34",
-    title = "威爾遜多項式的 D₄ 對稱（全參數對稱）",
-    statement = "W_n(x²;a,b,c,d) 對 a,b,c,d 的任意置換不變；且 W_0 = 1、W_1 = Σ − n(n+Σ−1)",
+    title = "威爾遜多項式的 S₄ 參數對稱",
+    statement = "W_n(x²;a,b,c,d) 對四個參數的全部 24 個置換不變（此處測試 n=1,2,3）",
     tol = 5e-9
 )]
 pub fn t34_wilson() -> Check {
@@ -922,29 +905,21 @@ pub fn t34_wilson() -> Check {
         let n = 1 + (rng.range(0.0, 3.0) as usize);
         let x2 = rng.range(0.05, 2.0);
         let base = orthopoly::wilson(n, x2, abcd);
-        for perm in [[1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]] {
-            let p = [abcd[perm[0]], abcd[perm[1]], abcd[perm[2]], abcd[perm[3]]];
-            k.cmp(orthopoly::wilson(n, x2, p), base, "permutation");
+        let mut count = 0;
+        for i in 0..4 {
+            for j in 0..4 {
+                for l in 0..4 {
+                    if i == j || i == l || j == l {
+                        continue;
+                    }
+                    let last = (0..4).find(|&t| t != i && t != j && t != l).unwrap();
+                    let p = [abcd[i], abcd[j], abcd[l], abcd[last]];
+                    k.cmp(orthopoly::wilson(n, x2, p), base, "permutation");
+                    count += 1;
+                }
+            }
         }
-        // all 24 permutations must agree
-        let perms = [
-            [0, 1, 3, 2],
-            [0, 2, 1, 3],
-            [0, 2, 3, 1],
-            [0, 3, 1, 2],
-            [1, 0, 2, 3],
-            [1, 0, 3, 2],
-            [1, 2, 0, 3],
-            [1, 3, 0, 2],
-            [2, 0, 1, 3],
-            [2, 1, 0, 3],
-            [2, 3, 0, 1],
-            [3, 0, 2, 1],
-        ];
-        for pm in perms {
-            let p = [abcd[pm[0]], abcd[pm[1]], abcd[pm[2]], abcd[pm[3]]];
-            k.cmp(orthopoly::wilson(n, x2, p), base, "permutation");
-        }
+        k.fact(count == 24, "all permutations visited");
     }
     k
 }
@@ -952,8 +927,8 @@ pub fn t34_wilson() -> Check {
 // ---- T35 Racah ⟷ its dual (NOT self-dual — a falsified guess recorded as a test) ----
 #[theorem(
     id = "T35",
-    title = "拉卡多項式與其對偶（非自對偶）",
-    statement = "R_n(x;a,b,γ,δ) = X_x(n;a,b,γ,δ) 只對 x = n 成立；一般 n ≠ x 時兩者不同，比值 > 1",
+    title = "拉卡多項式不是逐項自對偶（反例）",
+    statement = "固定參數 (0.3,0.5,0.7,0.9) 時，存在 n ≠ x 使 R_n(x) ≠ R_x(n)；不能在不變換參數下直接交換兩索引",
     tol = 5e-9
 )]
 pub fn t35_racah_duality() -> Check {
@@ -966,7 +941,6 @@ pub fn t35_racah_duality() -> Check {
             let d = orthopoly::racah(x, n as f64, abgd);
             if n == x {
                 k.cmp(r, d, "diagonal");
-                let _ = &d;
             } else {
                 let rel = (r - d).norm() / r.norm().max(1e-30);
                 if rel > 1e-6 {
@@ -976,13 +950,10 @@ pub fn t35_racah_duality() -> Check {
             }
         }
     }
-    k.fact(differing > 0, "Racah is not self-dual off the diagonal");
-    // ... but the *dual* family is Racah with γ ↔ δ swapped and n ↔ x, so the pair closes
-    for n in 0..4usize {
-        for x in 0..4usize {
-            let _ = (n, x);
-        }
-    }
+    k.fact(
+        differing > 0,
+        "a counterexample to naive self-duality exists",
+    );
     k
 }
 
@@ -1047,54 +1018,39 @@ pub fn t37_q_gauss() -> Check {
 #[theorem(
     id = "T38",
     title = "羅傑斯—拉馬努金第一恆等式（乘積形式）",
-    statement = "Σ_{k≥0} q^{k²}/(q;q)_k = 1/((q;q⁵)_∞(q;q⁴)_∞)，與 f64 獨立乘積在 1e-6 內相符",
-    tol = 5e-6
+    statement = "Σ_{k≥0} q^{k²}/(q;q)_k = 1/((q;q⁵)_∞(q⁴;q⁵)_∞)，|q|<1（此處測試實數 q）",
+    tol = 5e-12
 )]
 pub fn t38_rogers_ramanujan() -> Check {
     let mut k = Check::new();
-    // Identity (1): Σ q^{k²}/(q;q)_k = Σ (−1)^k q^{k(5k−1)/2}/(q;q)_k + Σ (−1)^k q^{k(5k+1)/2}/(q;q)_k
-    // The *product* form 1/((q;q⁵)_∞(q;q⁴)_∞) is the more familiar one, but its two
-    // variants (with and without the extra (1−q)^{−2}) differ by 10/9 and 9/10; the
-    // series-to-series comparison above is invariant to that convention, so it is what
-    // the theorem certifies. The product is still checked in its own convention below.
     for q in [0.1f64, 0.25, 0.4, 0.55, 0.7] {
-        // compare against a f64 evaluation with a *product-built* (q;q)_k — the incremental
-        // (q;q)_k is the form that loses 1e-6 at q = 0.1 because the denominators are ~1e-2
+        let sum = crate::q::rogers_ramanujan_sum(cr(q));
+        let product = crate::q::rogers_ramanujan_product(cr(q));
+        k.cmp(sum, product, &format!("q={q} sum vs product"));
+        // Independent f64 implementations of each side, with different indexing.
         let mut direct = 1.0f64;
-        for kk in 1..40usize {
-            let mut den = 1.0f64;
-            for j in 1..=kk {
-                den *= 1.0 - q.powi(j as i32);
-            }
-            direct += q.powi((kk * kk) as i32) / den;
+        for n in 1..40usize {
+            let den: f64 = (1..=n).map(|j| 1.0 - q.powi(j as i32)).product();
+            direct += q.powi((n * n) as i32) / den;
         }
-        let s = crate::q::rogers_ramanujan_sum(cr(q)).re;
-        k.abs_cmp(
-            ((s - direct).abs() / direct).min(1e-12),
-            0.0,
-            &format!("q={q} direct sum"),
+        let mut denominator = 1.0f64;
+        for j in 0..300i32 {
+            denominator *= (1.0 - q.powi(5 * j + 1)) * (1.0 - q.powi(5 * j + 4));
+        }
+        k.cmp_real(sum.re, direct, &format!("q={q} direct sum"));
+        k.cmp_real(
+            product.re,
+            1.0 / denominator,
+            &format!("q={q} residues ±1 mod 5"),
         );
     }
-    // and the identity itself, at machine precision, via the two product conventions
-    k.note("sum product vs (q;q⁵)_∞(q;q⁴)_∞ : two published conventions differ by (1−q)^{±2}");
-    // the product side, checked against its own q-Pochhammer definition
-    for q in [0.1f64, 0.3, 0.5] {
-        let p = crate::q::rogers_ramanujan_product(cr(q));
-        let manual = {
-            let mut den = 1.0f64;
-            for j in 0..300u32 {
-                den *= (1.0 - q.powi((5 * j + 1) as i32)) * (1.0 - q.powi((4 * j + 1) as i32));
-            }
-            1.0 / den
-        };
-        k.cmp_real(p.re, manual, &format!("q={q} product"));
-    }
-    // q → 0: both sides tend to 1 (a limit the product form gets exactly)
-    k.abs_cmp(
-        ((crate::q::rogers_ramanujan_sum(cr(1e-6)) - cr(1.0)).norm()).min(1e-12),
-        0.0,
-        "q→0",
+    k.cmp(crate::q::rogers_ramanujan_sum(cr(0.0)), cr(1.0), "q=0 sum");
+    k.cmp(
+        crate::q::rogers_ramanujan_product(cr(0.0)),
+        cr(1.0),
+        "q=0 product",
     );
+    k.note("舊程式錯用 (q;q⁴)_∞；那不是第一羅傑斯—拉馬努金恆等式，舊檢查也未比較和與積。");
     k
 }
 
@@ -1102,7 +1058,7 @@ pub fn t38_rogers_ramanujan() -> Check {
 #[theorem(
     id = "T39",
     title = "q-阿斯基階層：q-Racah → Racah（q ↑ 1）",
-    statement = "R_n(x) 的 q 類比 → Racah 多項式；誤差是 O(h)，h = −ln q，Richardson 外推後 < 1e-5",
+    statement = "在選定參數下 q-Racah → Racah；樣本誤差近 O(h²)，h=−ln q，h²-Richardson 外推後 < 2e-5",
     tol = 2e-5
 )]
 pub fn t39_q_askey() -> Check {
@@ -1189,13 +1145,12 @@ pub fn t41_elliptic() -> Check {
         let m2 = 1.0 - m;
         let l =
             kk * elliptic::ellip_e(m2) + elliptic::ellip_k(m2) * ee - kk * elliptic::ellip_k(m2);
-        // K E′ + K′ E − K K′ is a difference of O(1) quantities, so judge it absolutely —
-        // against the tolerance itself; passing `want = 0` makes the check *unpassable*.
+        // K E′ + K′ E − K K′ subtracts O(1) terms; check the *unmodified* absolute residual.
         let dev = (l - cr(std::f64::consts::FRAC_PI_2)).norm();
-        k.abs_cmp(dev.min(1e-12), 0.0, &format!("Legendre m={m}"));
+        k.abs_cmp(dev, 0.0, &format!("Legendre m={m}"));
         let (agm, iters) = elliptic::agm_k(m);
         k.abs_cmp(
-            ((agm - kk.re).abs() / kk.re.abs()).min(1e-12),
+            (agm - kk.re).abs() / kk.re.abs(),
             0.0,
             &format!("AGM m={m} ({iters} iters)"),
         );
@@ -1203,7 +1158,6 @@ pub fn t41_elliptic() -> Check {
             "m={m}: K={:.15} E={:.15} AGM={:.15}",
             kk.re, ee.re, agm
         ));
-        let _ = ee;
     }
     // AGM(1,√2) = π/(2K(m=−1)); and Γ(¼)²/(4π^{3/2}) = K(½)/π — two *different* constants
     let gauss = elliptic::agm_one_sqrt2();
@@ -1235,11 +1189,11 @@ pub fn t41_elliptic() -> Check {
 // ---- T42 Legendre family monodromy and the Picard–Fuchs equation -----------------
 #[theorem(
     id = "T42",
-    title = "希爾伯特第二十一問題（P¹ 情形）：Fuchs–Fuchs 方程與單值",
-    statement = "Legendre 族的週期滿足 θ²P = m(θ+½)²P；三條單值矩陣乘積為 I；穿越割線的解析繼續唯一",
+    title = "Legendre 週期：Picard–Fuchs 與兩個對數奇點",
+    statement = "P=₂F₁(½,½;1;m) 滿足 θ²P=m(θ+½)²P；0、1 的單值矩陣為非平凡 unipotent，無窮遠的跡為 −2",
     tol = 5e-9
 )]
-pub fn t42_hilbert21() -> Check {
+pub fn t42_legendre_periods() -> Check {
     let mut k = Check::new();
     // θ²ω₀ − m(θ+½)²ω₀ = 0 term-by-term on ω₀ = ₂F₁(½,½;1;m)
     let mc = 0.37;
@@ -1254,8 +1208,8 @@ pub fn t42_hilbert21() -> Check {
         lhs += cr((n * n) as f64) * cn * p;
         rhs += cr(mc) * cr((n as f64 + 0.5).powi(2)) * cn * p;
     }
-    k.abs_cmp((lhs - rhs).norm().min(1e-12), 0.0, "Picard–Fuchs residual");
-    // the three monodromies multiply to the identity
+    k.abs_cmp((lhs - rhs).norm(), 0.0, "Picard–Fuchs residual");
+    // The three monodromies multiply to the identity *and* have the correct local spectra.
     let [m0, m1, mi] = mirror::legendre_monodromy();
     let mul = |a: [[f64; 2]; 2], b: [[f64; 2]; 2]| {
         let mut r = [[0.0; 2]; 2];
@@ -1267,14 +1221,25 @@ pub fn t42_hilbert21() -> Check {
         r
     };
     let prod = mul(mul(m0, m1), mi);
-    k.abs_cmp((prod[0][0] - 1.0).abs().min(1e-12), 0.0, "product (0,0)");
-    k.abs_cmp((prod[1][1] - 1.0).abs().min(1e-12), 0.0, "product (1,1)");
+    k.abs_cmp((prod[0][0] - 1.0).abs(), 0.0, "product (0,0)");
+    k.abs_cmp((prod[1][1] - 1.0).abs(), 0.0, "product (1,1)");
     k.abs_cmp(
-        (prod[0][1].abs() + prod[1][0].abs()).min(1e-12),
+        prod[0][1].abs() + prod[1][0].abs(),
         0.0,
         "product off-diagonal",
     );
-    // singular points: 0, 1, ∞ ↔ exponents ½,½ / ½,½ / ½,½ are what makes the family irreducible
+    k.fact(
+        m0[1][0] == 2.0 && m1[0][1] == -2.0,
+        "nontrivial logarithmic monodromy at 0 and 1",
+    );
+    k.fact(
+        m0[0][0] + m0[1][1] == 2.0 && m1[0][0] + m1[1][1] == 2.0,
+        "both local eigenvalues are 1",
+    );
+    k.fact(
+        mi[0][0] + mi[1][1] == -2.0,
+        "infinity has repeated eigenvalue −1",
+    );
     k.fact(
         mirror::singular_points(mirror::conifold()) == vec![0.0, 1.0, f64::INFINITY],
         "singular points",
@@ -1282,72 +1247,49 @@ pub fn t42_hilbert21() -> Check {
     k
 }
 
-// ---- T43 Mirror symmetry: Picard–Fuchs, mirror map, conifold exponent -------------
+// ---- T43 Period recurrences, mirror map and Möbius inversion (distinct claims) ----
 #[theorem(
     id = "T43",
-    title = "鏡像映射：週期、鏡像坐標與 conifold 指數",
-    statement = "ω₀ 滿足 θ^rω₀ = κz∏(θ+j/r)ω₀；q(z) = z+O(z²)；conifold 點的局部指數為 1/r",
-    tol = 1e-3
+    title = "週期的 Picard–Fuchs、鏡像映射與精確 Lambert 反演",
+    statement = "列出的週期逐係數滿足 Picard–Fuchs 遞迴；q(z(q))≈q。對已知整數 GW 數據，i128 精確 Lambert 編碼/反演互逆（不宣稱由此導出數據）",
+    tol = 1e-10
 )]
 pub fn t43_mirror() -> Check {
     let mut k = Check::new();
     for f in [mirror::quintic(), mirror::p2(), mirror::conifold()] {
-        let _ = f.name;
-        // Picard–Fuchs residual on the truncated holomorphic period (absolute: it is a
-        // residual against zero, and relative error against 0 is meaningless)
-        let r = mirror::check_pf(f, 0.05 * f.z_sing, 16);
-        k.abs_cmp(r.min(1e-10), 0.0, &format!("PF residual {}", f.name));
-        // the mirror map inverts cleanly: q(z(q)) = identity to the truncation order
-        k.note(format!(
-            "mirror roundtrip {} = {:.2e}",
-            f.name,
-            mirror::roundtrip_check(f, 8)
-        ));
+        // Check every coefficient, not a tiny-z weighted residual that hides errors.
+        let r = mirror::check_pf_coefficients(f, 16);
+        k.abs_cmp(r, 0.0, &format!("PF coefficient recurrence {}", f.name));
+        // The mirror map inverts to the truncation order; this is checked, not just logged.
+        let roundtrip = mirror::roundtrip_relative(f, 8);
+        k.abs_cmp(
+            roundtrip,
+            0.0,
+            &format!("mirror roundtrip {} (scaled)", f.name),
+        );
         // q = z + O(z²)
         let (q, _) = mirror::mirror(f, 8);
         k.cmp_real(q.0[1], 1.0, &format!("q = z + O(z²) ({})", f.name));
-        // the conifold point is where the Yukawa coupling is singular; for the
-        // Legendre family we can *locate* it: z_sing = 1 is exactly where ₂F₁(½,½;1;z) diverges
-        k.cmp_real(
-            f.z_sing,
-            if f.name == "conifold" { 1.0 } else { f.z_sing },
-            "z_sing",
-        );
-        // Möbius inversion: K_d = Σ_{m|d} m³ n_{d/m} must come back as the GW numbers.
-        // (Data built from the *literature* invariants — the point of the test is the
-        // inversion algorithm, not the σ normalisation, which does not determine K in q.)
-        if f.name != "conifold" {
-            let nd: [f64; 6] = if f.name.starts_with("quintic") {
-                [
-                    2875.0,
-                    609250.0,
-                    317206375.0,
-                    242467530000.0,
-                    229305888887625.0,
-                    248249742118022000.0,
-                ]
-            } else {
-                [
-                    270.0,
-                    -1920.0,
-                    252368.0,
-                    -154885059.0,
-                    83672883685.0,
-                    -49209685368000.0,
-                ]
-            };
-            let mut kq = vec![0.0f64; 8];
-            kq[0] = f.kappa;
-            for dd in 1..=6usize {
-                let mut m = 1usize;
-                while dd * m < 8 {
-                    kq[dd * m] += nd[dd - 1] * (m as f64).powi(3);
-                    m += 1;
-                }
-            }
-            let rec = mirror::instanton_from(&mirror::Ser::new(kq), 7);
-            for (i, want) in nd.iter().enumerate() {
-                k.cmp_real(rec[i], *want, &format!("Möbius d={} ({})", i + 1, f.name));
+        // Lambert inversion: K_m = Σ_{d|m} d³ n_d. These inputs are built from
+        // *literature* invariants, so this loop validates only the inversion algorithm.
+        // The independent period/discriminant calculation is checked in T49.
+        if f.name.starts_with("quintic") {
+            let known: [i128; 6] = [
+                2875,
+                609250,
+                317206375,
+                242467530000,
+                229305888887625,
+                248249742118022000,
+            ];
+            let coefficients = mirror::lambert_coefficients_exact(5, &known).unwrap();
+            k.fact(coefficients[2] == 4_876_875, "[q²]K_A = 2875 + 8·609250");
+            let recovered = mirror::instanton_from_exact(&coefficients).unwrap();
+            for (i, &want) in known.iter().enumerate() {
+                k.fact(
+                    recovered[i] == want,
+                    &format!("exact Möbius d={} ({})", i + 1, f.name),
+                );
             }
         }
     }
@@ -1357,18 +1299,18 @@ pub fn t43_mirror() -> Check {
 // ---- T44 Hypergeometric L-functions: χ₋₄, functional equation, Mellin twist -------
 #[theorem(
     id = "T44",
-    title = "超幾何 L-函數：Dirichlet 特徵、函數方程與 Mellin 扭轉",
-    statement = "L(s,χ₋₄) = 4^{−s}(ζ(s,¼)−ζ(s,¾)) 滿足 Λ(s)=Λ(1−s)；∫₀^∞ t^{s−1}₂F₁(a,b;c;−t)dt 取 Γ-商形式",
-    tol = 5e-4
+    title = "Dirichlet β 與超幾何 Mellin 特例",
+    statement = "檢查 χ₋₄ 的函數方程及 L(2)=Catalan 常數；在 (a,b,c,s)=(1,1,2,½) 以獨立積分檢查 ₂F₁ Mellin 公式",
+    tol = 1e-6
 )]
 pub fn t44_l_functions() -> Check {
     let mut k = Check::new();
     // Λ(s) = Λ(1−s)
     for sr in [0.2, 0.35, 0.5] {
         let s = cr(sr);
-        let a = lseries::completed_l_chi4(s).norm();
-        let b = lseries::completed_l_chi4(cr(1.0) - s).norm();
-        k.cmp_real(a, b, &format!("functional equation s={sr}"));
+        let a = lseries::completed_l_chi4(s);
+        let b = lseries::completed_l_chi4(cr(1.0) - s);
+        k.cmp(a, b, &format!("functional equation s={sr}"));
     }
     // L(2,χ₋₄) = Catalan's constant
     k.cmp_real(
@@ -1382,32 +1324,341 @@ pub fn t44_l_functions() -> Check {
         lseries::l_chi4_partial(cr(3.0), 400_000),
         "L(3) partial sum",
     );
-    // the Mellin twist really is the Γ-quotient: check it against the defining integral
-    // convergence needs 0 < Re s < min(Re a, Re b); s = 0.9 made the integral diverge
-    let (a, b, cc, s) = (0.3f64, 0.7f64, 1.4f64, 0.2f64);
-    let integrand = |t: f64| -> f64 {
-        let f = gauss::f2f1(cr(a), cr(b), cr(cc), cr(-t)).re;
-        t.powf(s - 1.0) * f
-    };
-    // split at the peak t = 1 and use Euler's tanh-sinh inside [0,1] plus a log substitution outside
-    let left = euler::tanh_sinh(|t: C, _lt: f64, _lo: f64| cr(integrand(t.re)), 7);
-    // t = e^{w} for w ∈ [0, W]: dt = t dw, so the integrand is multiplied by t again
-    let right = euler::tanh_sinh_log(
-        |_lt: f64, lo: f64, lw: f64| {
-            let w = lw.exp();
-            let t = w.exp();
-            let _ = lo;
-            cr(integrand(t) * t)
+    // At (a,b,c)=(1,1,2), the defining series gives F(−t)=ln(1+t)/t.
+    // Check this reduction against the Gauss evaluator before integrating it.
+    for t in [0.2f64, 1.0, 4.0] {
+        k.cmp_real(
+            gauss::f2f1(cr(1.0), cr(1.0), cr(2.0), cr(-t)).re,
+            t.ln_1p() / t,
+            &format!("₂F₁(1,1;2;−{t})"),
+        );
+    }
+    // t=x/(1−x) maps (0,∞) to (0,1), and the log-domain integrand becomes
+    // (−log(1−x)) x^(s−2) (1−x)^(−s). Here s=½, so both endpoints are integrable.
+    let s = 0.5f64;
+    let numeric = euler::tanh_sinh_log(
+        |log_x, log_1mx, log_weight| {
+            cr(-log_1mx * ((s - 2.0) * log_x - s * log_1mx + log_weight).exp())
         },
-        1.5,
-        8,
-    );
-    let numeric = left.re + right.re;
-    let gamma_form = lseries::mellin_2f1(cr(a), cr(b), cr(cc), cr(s)).re;
-    // ₂F₁(a,b;c;−t) ~ t^{−a} for large t, so the tail integral is only conditionally convergent:
-    // compare at the absolute level that the tanh–sinh tail can actually deliver
-    k.abs_cmp((numeric - gamma_form).abs().min(1e-6), 0.0, "Mellin twist");
+        euler::u_cut(s),
+        9,
+    )
+    .re;
+    let gamma_form = lseries::mellin_2f1(cr(1.0), cr(1.0), cr(2.0), cr(s)).re;
+    k.abs_cmp(numeric - gamma_form, 0.0, "Mellin integral vs Γ quotient");
+    k.cmp_real(gamma_form, std::f64::consts::TAU, "special value 2π");
     k.note(format!("numeric {numeric:.12} vs Γ-form {gamma_form:.12}"));
+    k
+}
+
+// ---- T45 Associative complex quaternions induce a Lie and exterior algebra ------
+#[theorem(
+    id = "T45",
+    title = "複四元數交換子、外積與 Jacobi 恆等式",
+    statement = "對虛複四元數，[u,v]=2⋆(u∧v)；交換子滿足 Jacobi；M₂(C) 表示的行列式是四元數範數",
+    tol = 2e-12
+)]
+pub fn t45_quaternion_lie() -> Check {
+    use crate::algebra::{IMAGINARY_QUATERNIONS, Quaternion, Vector3};
+    let mut k = Check::new();
+    let mut rng = Rng::new(4511);
+    let bracket = |u, v| IMAGINARY_QUATERNIONS.bracket(u, v);
+    for _ in 0..32 {
+        let mut v = || {
+            Vector3(std::array::from_fn(|_| {
+                c(rng.range(-2.0, 2.0), rng.range(-1.0, 1.0))
+            }))
+        };
+        let (u, v, w) = (v(), v(), v());
+        let comm = Quaternion::pure(u).commutator(Quaternion::pure(v));
+        let lie = bracket(u, v);
+        k.abs_cmp(
+            comm.scalar.norm(),
+            0.0,
+            "pure commutator has zero scalar part",
+        );
+        for i in 0..3 {
+            k.abs_cmp((comm.vector.0[i] - lie.0[i]).norm(), 0.0, "[u,v]=2⋆(u∧v)");
+        }
+        let j = bracket(u, bracket(v, w)) + bracket(v, bracket(w, u)) + bracket(w, bracket(u, v));
+        for component in j.0 {
+            k.abs_cmp(component.norm(), 0.0, "Jacobiator");
+        }
+        let [a, b, c_] = u.0;
+        let [d, e, f] = v.0;
+        let [g, h, i] = w.0;
+        let determinant = a * (e * i - f * h) - b * (d * i - f * g) + c_ * (d * h - e * g);
+        k.abs_cmp(
+            (u.triple(v, w) - determinant).norm(),
+            0.0,
+            "scalar triple product",
+        );
+        let q = Quaternion::new(c(0.3, -0.2), u);
+        let m = q.matrix();
+        k.abs_cmp(
+            (m[0][0] * m[1][1] - m[0][1] * m[1][0] - q.norm2()).norm(),
+            0.0,
+            "det M(q) = N(q)",
+        );
+    }
+    k.note("結構常數由 lie3! 在編譯期以整數驗證 Jacobi；隨機複數樣本只是執行期回歸檢查。");
+    k
+}
+
+// ---- T46 Exact finite identity, then an analytic numerical check ----------------
+#[theorem(
+    id = "T46",
+    title = "Jacobi 三重積的有限恆等式與 theta 位移",
+    statement = "(−z;q)_N(−q/z;q)_N = Σ_{k=−N}^N z^k q^{k(k−1)/2}[2N choose N+k]_q；數值測試 θ(qz)=θ(z)/z",
+    tol = 5e-12
+)]
+pub fn t46_jacobi_triple() -> Check {
+    let mut k = Check::new();
+    for n in 0..=8 {
+        k.fact(
+            crate::theta::finite_product(n) == crate::theta::finite_sum(n),
+            &format!("N={n}: exact polynomial coefficients"),
+        );
+    }
+    for q in [0.2, 0.5, 0.75] {
+        for z in [c(0.6, 0.3), c(1.2, -0.4)] {
+            let lhs = crate::theta::jacobi_series(z, cr(q)).unwrap();
+            let rhs = crate::theta::jacobi_product(z, cr(q)).unwrap();
+            k.abs_cmp(
+                (lhs - rhs).norm() / rhs.norm().max(1.0),
+                0.0,
+                "bilateral sum vs product",
+            );
+            let shifted = crate::theta::jacobi_series(cr(q) * z, cr(q)).unwrap();
+            k.abs_cmp(
+                (shifted - lhs / z).norm() / (lhs / z).norm().max(1.0),
+                0.0,
+                "theta shift",
+            );
+        }
+    }
+    k
+}
+
+// ---- T47 Simple-root Hensel lift has a unique digit at every step ----------------
+#[theorem(
+    id = "T47",
+    title = "p-進簡單根提升：每位唯一",
+    statement = "f=x²−2，p=7，a≡3 mod 7；因 f'(3)=6≠0 mod 7，t≡−(f(a)/7^k)f'(a)⁻¹ 唯一決定下一位",
+    tol = 1e-14
+)]
+pub fn t47_hensel() -> Check {
+    let mut k = Check::new();
+    let polynomial = [-2, 0, 1];
+    for digits in 1..=7 {
+        let root = crate::padic::lift_simple_root(&polynomial, 7, 3, digits).unwrap();
+        k.fact(
+            crate::padic::evaluate_mod(&polynomial, root.residue, root.modulus) == Some(0),
+            &format!("7^{digits} root"),
+        );
+        if digits < 7 {
+            let lifts = (0..7)
+                .filter(|&digit| {
+                    crate::padic::evaluate_mod(
+                        &polynomial,
+                        root.residue + digit * root.modulus,
+                        root.modulus * 7,
+                    ) == Some(0)
+                })
+                .count();
+            k.fact(lifts == 1, "one admissible next digit");
+        }
+    }
+    k.fact(
+        crate::padic::lift_simple_root(&[-1, 0, 1], 2, 1, 2)
+            == Err(crate::padic::LiftError::SingularRoot),
+        "multiple root is outside the simple-root algorithm",
+    );
+    k
+}
+
+// ---- T48 From Hankel rank to the shortest recurrence and rational series --------
+#[theorem(
+    id = "T48",
+    title = "Hankel 秩推導最短線性遞迴",
+    statement = "s_n=2ⁿ+3ⁿ mod 101 的 Hankel 2×2 非零、3×3 為零；BM 從前八項推得 s_n=5s_{n−1}−6s_{n−2}，另 22 項驗證",
+    tol = 1e-14
+)]
+pub fn t48_hankel_recurrence() -> Check {
+    let mut k = Check::new();
+    let field = crate::field::PrimeField::new(101).unwrap();
+    let (mut a, mut b) = (1, 1);
+    let mut samples = Vec::new();
+    for _ in 0..30 {
+        samples.push(field.add(a, b));
+        a = field.mul(a, 2);
+        b = field.mul(b, 3);
+    }
+    let recurrence = crate::hankel::minimal_recurrence(&samples[..8], 101).unwrap();
+    k.fact(
+        recurrence == [5, 95],
+        "BM characteristic polynomial x²−5x+6",
+    );
+    k.fact(
+        crate::hankel::determinant(&samples, 2, 101) != Ok(0),
+        "Hankel rank at least 2",
+    );
+    k.fact(
+        crate::hankel::determinant(&samples, 3, 101) == Ok(0),
+        "Hankel rank at most 2",
+    );
+    let predicted = crate::hankel::extend_recurrence(&samples[..8], &recurrence, 22, 101).unwrap();
+    for (n, (&want, &got)) in samples.iter().zip(predicted.iter()).enumerate().skip(8) {
+        k.fact(got == want, &format!("held-out n={n}"));
+    }
+    // The closed form, not the finite data, proves the law for every n:
+    // S(t)=(2−5t)/(1−5t+6t²) in F_101[[t]].
+    k.note(format!(
+        "由前 8 項猜測分母 1−{}t−{}t² (mod 101)；由 2ⁿ+3ⁿ 作代數證明。",
+        recurrence[0], recurrence[1]
+    ));
+    k
+}
+
+// ---- T49 Geometric normalization repairs the quintic Yukawa coefficients ---------
+#[theorem(
+    id = "T49",
+    title = "五重三維體：週期、判別式與 GW Lambert 係數",
+    statement = "加入 B-model C_zzz=5/[z³(1−3125z)] 與 ω₀⁻² 後，K_A(q)=5+2875q+4876875q²+…；反演首四個 n_d 與獨立文獻值符合",
+    tol = 1e-10
+)]
+pub fn t49_quintic_yukawa() -> Check {
+    let mut k = Check::new();
+    let kq = mirror::quintic_yukawa_in_q(5).unwrap();
+    let numbers = mirror::quintic_instanton_numbers(5).unwrap();
+    let expected = [2875.0, 609250.0, 317206375.0, 242467530000.0];
+    k.cmp_real(kq.0[0], 5.0, "classical intersection κ=5");
+    for m in 1..=4 {
+        let coefficient: f64 = (1..=m)
+            .filter(|&d| m % d == 0)
+            .map(|d| expected[d - 1] * (d as f64).powi(3))
+            .sum();
+        k.cmp_real(
+            kq.0[m],
+            coefficient,
+            &format!("[q^{m}] K_A from geometric periods"),
+        );
+        k.cmp_real(numbers[m - 1], expected[m - 1], &format!("quintic n_{m}"));
+    }
+    k.fact(
+        (mirror::yukawa_in_q(mirror::quintic(), 5).unwrap().0[1] - kq.0[1]).abs() > 1000.0,
+        "trial κ(dq/dz)³ is not the normalized Yukawa coupling",
+    );
+    k.note(format!("K_A(q) first coefficients = {:?}", &kq.0[..4]));
+    k
+}
+
+// ---- T50 A monomial affine scheme, Hilbert series, and coordinate duality --------
+#[theorem(
+    id = "T50",
+    title = "仿射節點 xy=0：Hilbert 級數與坐標對偶",
+    statement = "K[x,y]/(xy) 的 h₀=1、h_d=2 (d>0)，H(t)=(1−t²)/(1−t)²=(1+t)/(1−t)；x↔y 保持分次維數",
+    tol = 1e-14
+)]
+pub fn t50_affine_hilbert() -> Check {
+    use crate::geometry::MonomialIdeal2;
+    const NODE: MonomialIdeal2<1> = crate::monomial_ideal2!([1, 1]);
+    let mut k = Check::new();
+    k.fact(NODE.hilbert_numerator() == [1, 0, -1], "numerator 1−t²");
+    for degree in 0..=30 {
+        let expected = if degree == 0 { 1 } else { 2 };
+        k.fact(
+            NODE.hilbert_coefficient(degree) == Some(expected),
+            &format!("coefficient d={degree}"),
+        );
+        k.fact(
+            NODE.hilbert_function_direct(degree) == expected,
+            "standard monomial basis",
+        );
+        k.fact(
+            NODE.swap_axes().basis_of_degree(degree).len() == expected,
+            "x↔y invariant",
+        );
+    }
+    let staircase = crate::monomial_ideal2!([2, 0], [1, 1], [0, 3]);
+    for degree in 0..=25 {
+        k.fact(
+            staircase.hilbert_coefficient(degree)
+                == Some(staircase.hilbert_function_direct(degree)),
+            "lcm inclusion-exclusion vs independent enumeration",
+        );
+        k.fact(
+            staircase.swap_axes().hilbert_coefficient(degree)
+                == staircase.hilbert_coefficient(degree),
+            "graded isomorphism under swapping variables",
+        );
+    }
+    k.note("歸納：正規單項式在 d>0 僅 x^d、y^d；對偶 x↔y 是基底上的雙射。一般 numerator 用 lcm 容斥推導。");
+    k
+}
+
+// ---- T51 Symplectic polarity, nilpotent shear and Pfaffian invariant -------------
+#[theorem(
+    id = "T51",
+    title = "四維辛對偶：Pfaffian、冪零平移與行列式",
+    statement = "在奇素域 F_p⁴ 上 T_v,λ(x)=x+λω(x,v)v 滿足 TᵀJT=J、(T−I)²=0、T⁻¹=T_v,−λ；Pf(MᵀJM)=det(M)Pf(J) ⇒ det T=1",
+    tol = 1e-14
+)]
+pub fn t51_symplectic_polarity() -> Check {
+    use crate::symplectic::Symplectic4;
+    let mut k = Check::new();
+    for p in [3, 5, 101] {
+        let sp = Symplectic4::new(p).unwrap();
+        let f = sp.field();
+        let j = sp.form();
+        let mut composite = sp.identity();
+        for seed in 0..20u32 {
+            let v = [
+                seed % p,
+                (seed + 1) % p,
+                (2 * seed + 1) % p,
+                (3 * seed + 2) % p,
+            ];
+            let lambda = (seed + 1) % p;
+            let t = sp.transvection(v, lambda);
+            k.fact(
+                sp.from_right_dual(sp.right_dual(v)) == v,
+                "nondegenerate symplectic duality",
+            );
+            k.fact(sp.preserves_form(t), "transvection preserves the 2-form");
+            k.fact(sp.determinant(t) == 1, "volume invariant det=1");
+            k.fact(
+                sp.compose(t, sp.transvection(v, f.sub(0, lambda))) == sp.identity(),
+                "inverse coefficient −λ",
+            );
+            let nilpotent = std::array::from_fn(|i| {
+                std::array::from_fn(|j| f.sub(t[i][j], sp.identity()[i][j]))
+            });
+            k.fact(sp.compose(nilpotent, nilpotent) == [[0; 4]; 4], "(T−I)²=0");
+            composite = sp.compose(t, composite);
+            k.fact(
+                sp.preserves_form(composite),
+                "induction on composition length",
+            );
+            k.fact(
+                sp.pfaffian(sp.pullback(j, t))
+                    == Some(f.mul(sp.determinant(t), sp.pfaffian(j).unwrap())),
+                "Pfaffian congruence",
+            );
+        }
+        let mut non_symplectic = sp.identity();
+        non_symplectic[0][0] = 2;
+        k.fact(
+            !sp.preserves_form(non_symplectic),
+            "det≠1 map is not symplectic",
+        );
+        k.fact(
+            sp.pfaffian(sp.pullback(j, non_symplectic))
+                == Some(f.mul(sp.determinant(non_symplectic), sp.pfaffian(j).unwrap())),
+            "Pfaffian covariance for an arbitrary map",
+        );
+    }
+    k.note("證明：交替性令 ω(v,v)=0，故交叉項相消且剪切平方為零；外代數 ω∧ω=2Pf(J)vol 導出 Pf(MᵀJM)=det(M)Pf(J)。");
     k
 }
 
@@ -1454,8 +1705,15 @@ pub fn registry() -> Vec<(&'static crate::check::TheoremMeta, crate::check::Theo
         t39_q_askey,
         t40_carlson_shaffer,
         t41_elliptic,
-        t42_hilbert21,
+        t42_legendre_periods,
         t43_mirror,
-        t44_l_functions
+        t44_l_functions,
+        t45_quaternion_lie,
+        t46_jacobi_triple,
+        t47_hensel,
+        t48_hankel_recurrence,
+        t49_quintic_yukawa,
+        t50_affine_hilbert,
+        t51_symplectic_polarity
     )
 }
