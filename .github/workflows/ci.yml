@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # deny warnings in CI: the tree is clean and must stay clean
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    name: fmt · clippy · test · certify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: rustfmt
+        run: |
+          cargo fmt --all --check
+          cargo fmt --manifest-path demos/Cargo.toml --check
+
+      - name: clippy (workspace, all targets)
+        run: cargo clippy --workspace --all-targets --release
+
+      - name: unit tests (60)
+        run: cargo test --workspace --release
+
+      - name: certified theorems + discoveries (writes out/)
+        run: cargo run --release --bin lab
+
+      - name: theorem gate (44/44 must pass)
+        run: |
+          cat out/summary.txt
+          grep -q 'theorems 44/44 passed' out/summary.txt
+
+      - name: demos package (the three refusals must still be refusals)
+        run: |
+          # bad1/bad2/bad3 are *supposed* to fail to compile; a successful build is a regression
+          for b in bad1_fuchs bad2_divergent bad3_pole; do
+            if cargo build --release --manifest-path demos/Cargo.toml --bin "$b" 2>/dev/null; then
+              echo "::error::$b compiled, but the macro should have refused it"
+              exit 1
+            fi
+            echo "$b refused as expected"
+          done
+          for b in good chuv xcheck xcheck2 mir3; do
+            cargo run --release --manifest-path demos/Cargo.toml --bin "$b"
+          done
+
+      - name: upload the laboratory output
+        uses: actions/upload-artifact@v4
+        with:
+          name: out
+          path: out/

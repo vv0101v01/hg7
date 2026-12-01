@@ -1,0 +1,27 @@
+[package]
+name = "hypergeom"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Hypergeometric structures via macros: theorems discovered and certified by computation"
+
+[workspace]
+members = ["macros"]
+
+[lints]
+workspace = true
+
+[dependencies]
+num-complex = "0.4.6"
+hypergeom-macros = { path = "macros" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+# Numerical kernels address coefficient vectors by explicit index on purpose: the
+# formulas are written in the papers as Σ_j a_j x^j, and iterators would hide the
+# index arithmetic that the theorems are about. Every other clippy lint stays on.
+[workspace.lints.clippy]
+needless_range_loop = "allow"

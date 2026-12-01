@@ -1,0 +1,24 @@
+name: report
+
+# Builds the markdown report as a downloadable artifact on every push to main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run --release --bin lab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypergeom-report
+          path: |
+            report/report.md
+            out/theorems.md
+            out/discoveries.md
+            out/summary.txt
