@@ -53,7 +53,7 @@ cargo run --release --bin lab           # out/theorems.{md,json}、out/discoveri
 cargo run --release --manifest-path demos/Cargo.toml --bin mir3
 ```
 
-`out/theorems.json` 含每條檢查的樣本數、誤差和閾值；`out/discoveries.md` 記錄發現**候選**與失敗例子。舊 `report/report.md` 保留研究歷史，當中的過時公式應以 [校正報告](report/verified-2026-12.md) 為準。範例的過時備份 `demos_src_backup/` 已移除。
+`out/theorems.json` 含每條檢查的樣本數、誤差和閾值；`out/discoveries.md` 記錄發現**候選**與失敗例子。完整報告（全部 51 條檢查現狀、找到並修正的 11 個問題、新增的 7 個數學結構）只有一份：[`report/report.md`](report/report.md)。範例的過時備份 `demos_src_backup/` 已移除。
 
 ## 參考
 
